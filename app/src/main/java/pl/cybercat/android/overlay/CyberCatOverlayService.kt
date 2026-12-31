@@ -454,7 +454,9 @@ class CyberCatOverlayService : Service() {
             onPositionChanged = { x, y, dragging -> moveLaserPointer(x, y, dragging) }
             onTap = {
                 removeLaserPointer()
-                layoutParams?.let { params -> motionEngine?.moveTo(params.x, params.y) }
+                this@CyberCatOverlayService.layoutParams?.let { catWindowParams ->
+                    motionEngine?.moveTo(catWindowParams.x, catWindowParams.y)
+                }
                 overlayView?.showSpeech("Zabawa była super!")
                 overlayView?.playAction(CatExpressiveAction.GREET, 1_000L)
                 noteUserInteraction()
