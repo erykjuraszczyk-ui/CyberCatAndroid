@@ -45,7 +45,7 @@ class PetEngine(
                 experience = current.experience + 1
             )
             PetAction.PLAY -> current.copy(
-                energy = current.energy - 6,
+                energy = (current.energy - 6).coerceAtLeast(10),
                 happiness = current.happiness + 10,
                 curiosity = current.curiosity + 8,
                 bond = current.bond + 2,
