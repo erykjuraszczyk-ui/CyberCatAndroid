@@ -72,7 +72,12 @@ class CatOverlayView(context: Context) : View(context) {
         val bitmap = loadEmotionBitmap(emotion)
         if (bitmap != null) {
             val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
+            canvas.save()
+            if (direction < 0) {
+                canvas.scale(-1f, 1f, width / 2f, height / 2f)
+            }
             canvas.drawBitmap(bitmap, null, target, paint)
+            canvas.restore()
         } else {
             drawFallbackCat(canvas)
         }
