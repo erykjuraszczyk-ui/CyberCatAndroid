@@ -71,7 +71,7 @@ class PetBackupCodecTest {
             getJSONObject("personality").remove("worldMemories")
         }.toString()
         val restoredV2 = PetBackupCodec.decode(versionTwo)
-        assertEquals(source.personality.touchZoneCounts, restoredV2.personality.touchZoneCounts)
+        assertTrue(restoredV2.personality.touchZoneCounts.values.all { it == 0 })
         assertTrue(restoredV2.personality.worldMemories.isEmpty())
     }
 
