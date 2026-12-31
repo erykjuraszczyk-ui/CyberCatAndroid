@@ -22,13 +22,13 @@ object AssistantCommandParser {
                 text.contains("przytul kot") ->
                 return AssistantCommand.Care(PetAction.PET)
 
-            listOf("nakarm", "przekaska", "daj jedzenie", "jedzenie dla kota").any(text::contains) ->
+            listOf("nakarm", "przekaska", "przekaske", "przekaski", "smaczek", "daj jedzenie", "jedzenie dla kota").any(text::contains) ->
                 return AssistantCommand.Care(PetAction.SNACK)
 
             listOf("pobaw", "zabaw", "zagrajmy").any(text::contains) ->
                 return AssistantCommand.Care(PetAction.PLAY)
 
-            listOf("odpocznij", "odpoczynek", "idz spac", "czas spac").any(text::contains) ->
+            listOf("odpocznij", "odpoczynek", "odpoczac", "idz spac", "czas spac").any(text::contains) ->
                 return AssistantCommand.Care(PetAction.REST)
 
             text.contains("status kotka") || text.contains("jak sie ma kot") ||
