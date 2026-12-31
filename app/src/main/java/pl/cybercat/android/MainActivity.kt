@@ -24,9 +24,14 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
+import java.util.concurrent.Executors
 import pl.cybercat.android.assistant.AssistantCommand
 import pl.cybercat.android.assistant.AssistantCommandParser
 import pl.cybercat.android.assistant.AssistantResponseEngine
+import pl.cybercat.android.assistant.AssistantSettingsStore
+import pl.cybercat.android.assistant.AssistantContextBuilder
+import pl.cybercat.android.assistant.LocalModelEndpointValidator
+import pl.cybercat.android.assistant.LocalOpenAiProvider
 import pl.cybercat.android.overlay.CyberCatOverlayService
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetStateStore
@@ -46,6 +51,12 @@ class MainActivity : Activity() {
 
     private val petStore by lazy { PetStateStore(applicationContext) }
     private val personalityStore by lazy { PersonalityMemoryStore(applicationContext) }
+    private val assistantSettingsStore by lazy { AssistantSettingsStore(applicationContext) }
+    private val assistantExecutor = Executors.newSingleThreadExecutor()
+
+    private lateinit var modelEndpointInput: EditText
+    private lateinit var modelNameInput: EditText
+    private lateinit var modelStatusView: TextView
 
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady = false
@@ -125,6 +136,41 @@ class MainActivity : Activity() {
         }
         root.addView(memoryView, matchWrap())
 
+        addSpace(root, 14)
+        addSectionTitle(root, "LOKALNY AI BRAIN")
+        modelStatusView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(180, 220, 235))
+            setPadding(0, 0, 0, dp(8))
+        }
+        root.addView(modelStatusView, matchWrap())
+
+        val savedModelSettings = assistantSettingsStore.load()
+        modelEndpointInput = EditText(this).apply {
+            hint = "http://192.168.1.20:8080/v1/chat/completions"
+            setText(savedModelSettings.endpoint)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            textSize = 13f
+            setSingleLine(true)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_VARIATION_URI
+        }
+        root.addView(modelEndpointInput, matchWrap())
+
+        modelNameInput = EditText(this).apply {
+            hint = "Nazwa modelu, np. qwen2.5:3b"
+            setText(savedModelSettings.model)
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.LTGRAY)
+            textSize = 13f
+            setSingleLine(true)
+        }
+        root.addView(modelNameInput, matchWrap())
+
+        addButton(root, "Zapisz i włącz lokalny AI") { saveLocalModelSettings(enable = true) }
+        addButton(root, "Wyłącz lokalny AI (tryb offline)") { saveLocalModelSettings(enable = false) }
+
         addSpace(root, 18)
         addSectionTitle(root, "ROZMOWA Z CYBER KOTKIEM")
 
@@ -194,7 +240,7 @@ class MainActivity : Activity() {
         }
 
         val note = TextView(this).apply {
-            text = "Mikrofon działa wyłącznie po naciśnięciu przycisku. Rozmowa tekstowa jest tymczasowa i znika po zamknięciu aplikacji. Stan Tamagotchi i osobowość pozostają zapisane lokalnie."
+            text = "Mikrofon działa wyłącznie po naciśnięciu przycisku. Rozmowa tekstowa jest tymczasowa i znika po zamknięciu aplikacji. Stan Tamagotchi i osobowość pozostają zapisane lokalnie. Lokalny AI jest opcjonalny i domyślnie wyłączony; po włączeniu wysyłana jest bieżąca wiadomość do wskazanego serwera w prywatnej sieci."
             textSize = 13f
             setTextColor(Color.rgb(180, 190, 210))
             setPadding(0, dp(20), 0, 0)
@@ -208,6 +254,7 @@ class MainActivity : Activity() {
         setContentView(outerScroll)
         updateStatus()
         updatePetStatus()
+        updateLocalModelStatus()
     }
 
     private fun addSectionTitle(root: LinearLayout, label: String) {
@@ -229,9 +276,85 @@ class MainActivity : Activity() {
 
     private fun handleAssistantMessage(message: String) {
         appendConversation("TY", message)
-        val reply = executeAssistantCommand(AssistantCommandParser.parse(message))
+        val command = AssistantCommandParser.parse(message)
+        if (command !is AssistantCommand.Unknown) {
+            showAssistantReply(executeAssistantCommand(command))
+            return
+        }
+
+        val settings = assistantSettingsStore.load()
+        if (!settings.enabled) {
+            showAssistantReply(AssistantResponseEngine.unknown())
+            return
+        }
+        if (!LocalModelEndpointValidator.isAllowed(settings.endpoint)) {
+            showAssistantReply("Adres lokalnego modelu jest nieprawidłowy. Sprawdź ustawienia AI.")
+            return
+        }
+
+        appendConversation("CYBER CAT", "Łączę się z lokalnym modelem…")
+        val context = AssistantContextBuilder.build(
+            PetStatusFormatter.summary(petStore.getState()),
+            PersonalityStatusFormatter.profileText(personalityStore.snapshot())
+        )
+        assistantExecutor.execute {
+            val result = runCatching {
+                LocalOpenAiProvider(settings).respond(message, context)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val reply = result.getOrElse { error ->
+                    "Nie udało się uzyskać odpowiedzi lokalnego modelu: " +
+                        (error.message ?: "sprawdź serwer i połączenie Wi-Fi.")
+                }
+                showAssistantReply(reply)
+            }
+        }
+    }
+
+    private fun showAssistantReply(reply: String) {
         lastAssistantReply = reply
         appendConversation("CYBER CAT", reply)
+    }
+
+    private fun saveLocalModelSettings(enable: Boolean) {
+        val endpoint = modelEndpointInput.text?.toString()?.trim().orEmpty()
+        val model = modelNameInput.text?.toString()?.trim().orEmpty()
+
+        if (model.isBlank() || model.length > 80) {
+            Toast.makeText(this, "Podaj prawidłową nazwę modelu (1–80 znaków).", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (enable && !LocalModelEndpointValidator.isAllowed(endpoint)) {
+            Toast.makeText(
+                this,
+                "Dozwolony jest tylko adres HTTP/HTTPS lokalnej sieci IPv4 lub localhost z trasą /v1/chat/completions.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        assistantSettingsStore.save(endpoint, model, enable)
+        updateLocalModelStatus()
+        Toast.makeText(
+            this,
+            if (enable) "Lokalny AI włączony." else "Lokalny AI wyłączony. Kotek działa offline.",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun updateLocalModelStatus() {
+        if (!::modelStatusView.isInitialized) return
+        val settings = assistantSettingsStore.load()
+        modelStatusView.text = when {
+            !settings.enabled ->
+                "STATUS: OFFLINE • rozmowa i komendy działają bez wysyłania tekstu do sieci."
+            !LocalModelEndpointValidator.isAllowed(settings.endpoint) ->
+                "STATUS: BŁĘDNY ADRES • lokalny model nie zostanie użyty."
+            else ->
+                "STATUS: LOKALNY MODEL WŁĄCZONY • ${settings.model}\n" +
+                    "Wiadomości będą wysyłane do skonfigurowanego serwera LAN."
+        }
     }
 
     private fun executeAssistantCommand(command: AssistantCommand): String =
@@ -533,6 +656,7 @@ class MainActivity : Activity() {
         textToSpeech?.stop()
         textToSpeech?.shutdown()
         textToSpeech = null
+        assistantExecutor.shutdownNow()
         super.onDestroy()
     }
 
