@@ -19,10 +19,15 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
+import java.util.Calendar
 import pl.cybercat.android.MainActivity
 import pl.cybercat.android.R
+import pl.cybercat.android.behavior.CatAutonomySettingsStore
 import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.behavior.CatMotionEngine
+import pl.cybercat.android.behavior.CatRoutineBehavior
+import pl.cybercat.android.behavior.CatRoutineContext
+import pl.cybercat.android.behavior.CatRoutineEngine
 import pl.cybercat.android.behavior.EmotionEngine
 import pl.cybercat.android.behavior.EmotionSource
 import pl.cybercat.android.pet.PetAction
@@ -36,8 +41,16 @@ class CyberCatOverlayService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val emotionEngine = EmotionEngine()
+    private val routineEngine = CatRoutineEngine()
     private lateinit var petStore: PetStateStore
     private lateinit var personalityStore: PersonalityMemoryStore
+    private lateinit var autonomySettingsStore: CatAutonomySettingsStore
+
+    private var lastUserInteractionAtMs = 0L
+    private var lastRoutineEvaluationAtMs = 0L
+    private var motionEnergy = 85
+    private var motionPlayfulness = 50
+    private var motionCalmness = 50
     private val personalityEngine = PersonalityEngine()
     private val emotions = CatEmotion.values()
 
@@ -64,6 +77,7 @@ class CyberCatOverlayService : Service() {
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     screenActive = true
+                    noteUserInteraction()
                     if (overlayView != null) {
                         lastFrameAt = 0L
                         handler.removeCallbacks(frameLoop)
@@ -86,7 +100,19 @@ class CyberCatOverlayService : Service() {
 
             if (!isUserDragging) {
                 val maxX = max(0, screenWidth - params.width)
-                val frame = motion.step(0, maxX, now, delta)
+                if (now - lastRoutineEvaluationAtMs >= ROUTINE_EVALUATION_INTERVAL_MS) {
+                    lastRoutineEvaluationAtMs = now
+                    evaluateAutonomousRoutine(now)
+                }
+                val frame = motion.step(
+                    minX = 0,
+                    maxX = maxX,
+                    nowMs = now,
+                    deltaMs = delta,
+                    energy = motionEnergy,
+                    playfulness = motionPlayfulness,
+                    calmness = motionCalmness
+                )
                 params.x = frame.x
                 params.y = frame.y
                 try {
@@ -115,6 +141,9 @@ class CyberCatOverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         petStore = PetStateStore(applicationContext)
         personalityStore = PersonalityMemoryStore(applicationContext)
+        autonomySettingsStore = CatAutonomySettingsStore(applicationContext)
+        lastUserInteractionAtMs = SystemClock.elapsedRealtime()
+        refreshMotionTuning()
         createNotificationChannel()
         screenActive = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
         registerScreenReceiver()
@@ -174,6 +203,7 @@ class CyberCatOverlayService : Service() {
         }
 
         if (intent?.action == ACTION_SET_EMOTION) {
+            noteUserInteraction()
             val selected = intent.getStringExtra(EXTRA_EMOTION)
                 ?.let { name -> CatEmotion.values().firstOrNull { it.name == name } }
             if (selected != null) {
@@ -188,6 +218,7 @@ class CyberCatOverlayService : Service() {
         }
 
         if (intent?.action == ACTION_NEXT_EMOTION) {
+            noteUserInteraction()
             showNextEmotion()
         }
 
@@ -249,6 +280,7 @@ class CyberCatOverlayService : Service() {
         overlayView = view
         layoutParams = params
         motionEngine = CatMotionEngine(initialX, initialY, metrics.density)
+        lastUserInteractionAtMs = SystemClock.elapsedRealtime()
 
         lastFrameAt = 0L
         handler.removeCallbacks(frameLoop)
@@ -260,6 +292,7 @@ class CyberCatOverlayService : Service() {
         val params = layoutParams ?: return
 
         isUserDragging = dragging
+        if (!dragging) noteUserInteraction()
         val maxX = max(0, screenWidth - params.width)
         val maxY = max(0, screenHeight - params.height)
         params.x = min(max(x, 0), maxX)
@@ -277,9 +310,67 @@ class CyberCatOverlayService : Service() {
 
 
 
+    private fun evaluateAutonomousRoutine(nowElapsedMs: Long) {
+        if (!autonomySettingsStore.isEnabled() || isUserDragging) return
+
+        val pet = petStore.getState()
+        val personality = personalityStore.snapshot().profile
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val behavior = routineEngine.decide(
+            nowElapsedMs,
+            CatRoutineContext(
+                hourOfDay = hour,
+                inactiveForMs = nowElapsedMs - lastUserInteractionAtMs,
+                energy = pet.energy,
+                happiness = pet.happiness,
+                curiosity = personality.curiosity,
+                affection = personality.affection,
+                playfulness = personality.playfulness,
+                calmness = personality.calmness,
+                independence = personality.independence
+            )
+        ) ?: return
+
+        val accepted = emotionEngine.request(
+            behavior.emotion,
+            EmotionSource.AUTONOMOUS,
+            AUTONOMOUS_EMOTION_DURATION_MS
+        )
+        if (accepted) {
+            overlayView?.setEmotion(behavior.emotion)
+            lastDisplayedEmotion = behavior.emotion
+            if (personalityStore.recordRoutineBehavior(behavior)) {
+                refreshMotionTuning()
+            }
+        }
+    }
+
+    private fun noteUserInteraction() {
+        val now = SystemClock.elapsedRealtime()
+        lastUserInteractionAtMs = now
+        routineEngine.resetCooldown(now)
+    }
+
+    private fun refreshMotionTuning() {
+        val pet = petStore.getState()
+        val profile = personalityStore.snapshot().profile
+        refreshMotionTuning(pet, profile)
+    }
+
+    private fun refreshMotionTuning(
+        pet: pl.cybercat.android.pet.PetState,
+        profile: pl.cybercat.android.personality.PersonalityProfile
+    ) {
+        motionEnergy = pet.energy
+        motionPlayfulness = profile.playfulness
+        motionCalmness = profile.calmness
+    }
+
     private fun applyPetMood() {
+        noteUserInteraction()
         val state = petStore.getState()
         val snapshot = personalityStore.snapshot()
+        refreshMotionTuning(state, snapshot.profile)
         val latestAction = snapshot.recentMemories.firstOrNull()?.action
         val mood = if (latestAction == null) {
             personalityEngine.idleEmotion(snapshot.profile, state)
@@ -292,9 +383,11 @@ class CyberCatOverlayService : Service() {
     }
 
     private fun handlePetTap() {
+        noteUserInteraction()
         // A tap is a petting event saved in the local personality journal.
         val state = petStore.perform(PetAction.PET)
         val snapshot = personalityStore.recordAction(PetAction.PET)
+        refreshMotionTuning(state, snapshot.profile)
         val emotion = personalityEngine.emotionFor(PetAction.PET, snapshot.profile, state)
         emotionEngine.request(emotion, EmotionSource.PET_INTERACTION)
         overlayView?.setEmotion(emotion)
@@ -368,5 +461,7 @@ class CyberCatOverlayService : Service() {
         private const val CHANNEL_ID = "cyber_cat_overlay"
         private const val NOTIFICATION_ID = 7301
         private const val FRAME_DELAY_MS = 33L
+        private const val ROUTINE_EVALUATION_INTERVAL_MS = 5_000L
+        private const val AUTONOMOUS_EMOTION_DURATION_MS = 4_500L
     }
 }

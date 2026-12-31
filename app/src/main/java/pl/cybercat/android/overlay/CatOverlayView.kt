@@ -42,6 +42,7 @@ class CatOverlayView(context: Context) : View(context) {
     var onTap: (() -> Unit)? = null
     var onUserDrag: ((x: Int, y: Int, dragging: Boolean) -> Unit)? = null
 
+    private var emotionTransitionStartedAtMs = 0L
     private var downRawX = 0f
     private var downRawY = 0f
     private var downWindowX = 0
@@ -51,6 +52,7 @@ class CatOverlayView(context: Context) : View(context) {
     fun setEmotion(value: CatEmotion) {
         if (emotion != value) {
             emotion = value
+            emotionTransitionStartedAtMs = SystemClock.uptimeMillis()
             invalidate()
         }
     }
@@ -69,18 +71,28 @@ class CatOverlayView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
+        val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        val elapsed = SystemClock.uptimeMillis() - emotionTransitionStartedAtMs
+        val progress = if (emotionTransitionStartedAtMs == 0L) 1f
+            else (elapsed.toFloat() / EMOTION_TRANSITION_MS).coerceIn(0f, 1f)
+        val eased = progress * progress * (3f - 2f * progress)
+        val scale = 0.94f + (0.06f * eased)
+
+        canvas.save()
+        canvas.scale(scale, scale, width / 2f, height / 2f)
+        if (direction < 0) canvas.scale(-1f, 1f, width / 2f, height / 2f)
+
         val bitmap = loadEmotionBitmap(emotion)
         if (bitmap != null) {
-            val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
-            canvas.save()
-            if (direction < 0) {
-                canvas.scale(-1f, 1f, width / 2f, height / 2f)
-            }
+            paint.alpha = (135 + 120 * eased).toInt().coerceIn(0, 255)
             canvas.drawBitmap(bitmap, null, target, paint)
-            canvas.restore()
+            paint.alpha = 255
         } else {
+            val layer = canvas.saveLayerAlpha(target, (135 + 120 * eased).toInt().coerceIn(0, 255))
             drawFallbackCat(canvas)
+            canvas.restoreToCount(layer)
         }
+        canvas.restore()
     }
 
     private fun loadEmotionBitmap(value: CatEmotion): Bitmap? {
@@ -101,10 +113,18 @@ class CatOverlayView(context: Context) : View(context) {
         if (width <= 0 || height <= 0) return
 
         val now = SystemClock.uptimeMillis()
-        val bob = if (motionState == CatMotionState.IDLE) {
+        val livelyEmotion = emotion in setOf(
+            CatEmotion.JOY,
+            CatEmotion.EXCITEMENT,
+            CatEmotion.AMUSEMENT,
+            CatEmotion.MISCHIEF,
+            CatEmotion.CURIOSITY,
+            CatEmotion.ANTICIPATION
+        )
+        val bob = if (motionState == CatMotionState.IDLE && !livelyEmotion) {
             0f
         } else {
-            kotlin.math.sin(now / 115.0).toFloat() * 2.2f
+            kotlin.math.sin(now / 115.0).toFloat() * if (livelyEmotion) 3.2f else 2.2f
         }
 
         canvas.save()
@@ -380,6 +400,7 @@ class CatOverlayView(context: Context) : View(context) {
     }
 
     companion object {
+        private const val EMOTION_TRANSITION_MS = 220f
         private const val CYAN = 0xFF00E5FF.toInt()
         private const val MAGENTA = 0xFFFF36C9.toInt()
         private const val DARK = 0xFF171C2A.toInt()

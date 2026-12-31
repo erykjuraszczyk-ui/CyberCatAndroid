@@ -1,6 +1,7 @@
 package pl.cybercat.android.personality
 
 import pl.cybercat.android.behavior.CatEmotion
+import pl.cybercat.android.behavior.CatRoutineBehavior
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetState
 
@@ -32,6 +33,24 @@ class PersonalityEngine {
             )
         }
         return updated.copy(interactions = current.interactions + 1).normalized()
+    }
+
+    fun evolveFromRoutine(
+        profile: PersonalityProfile,
+        behavior: CatRoutineBehavior
+    ): PersonalityProfile {
+        val current = profile.normalized()
+        val updated = when (behavior) {
+            CatRoutineBehavior.GREET -> current.copy(affection = current.affection + 1)
+            CatRoutineBehavior.EXPLORE -> current.copy(curiosity = current.curiosity + 1)
+            CatRoutineBehavior.PLAY -> current.copy(playfulness = current.playfulness + 1)
+            CatRoutineBehavior.GROOM,
+            CatRoutineBehavior.REST,
+            CatRoutineBehavior.NAP -> current.copy(calmness = current.calmness + 1)
+            CatRoutineBehavior.WATCH -> current.copy(independence = current.independence + 1)
+        }
+        // Autonomous events shape traits but do not count as user interactions.
+        return updated.normalized()
     }
 
     fun emotionFor(

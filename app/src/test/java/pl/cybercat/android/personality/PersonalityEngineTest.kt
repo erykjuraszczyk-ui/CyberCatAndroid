@@ -60,6 +60,28 @@ class PersonalityEngineTest {
     }
 
     @Test
+    fun autonomousPlayChangesTraitWithoutCountingAsUserInteraction() {
+        val start = PersonalityProfile(playfulness = 50, interactions = 12)
+        val next = engine.evolveFromRoutine(
+            start,
+            pl.cybercat.android.behavior.CatRoutineBehavior.PLAY
+        )
+        assertEquals(51, next.playfulness)
+        assertEquals(12, next.interactions)
+    }
+
+    @Test
+    fun autonomousTraitsStayWithinBounds() {
+        val start = PersonalityProfile(curiosity = 100, interactions = 5)
+        val next = engine.evolveFromRoutine(
+            start,
+            pl.cybercat.android.behavior.CatRoutineBehavior.EXPLORE
+        )
+        assertEquals(100, next.curiosity)
+        assertEquals(5, next.interactions)
+    }
+
+    @Test
     fun offlineProfileDoesNotChangeWithoutAnInteraction() {
         val profile = PersonalityProfile(
             affection = 62,

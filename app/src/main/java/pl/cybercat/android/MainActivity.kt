@@ -42,6 +42,7 @@ import pl.cybercat.android.assistant.LocalModelEndpointValidator
 import pl.cybercat.android.assistant.LocalOpenAiProvider
 import pl.cybercat.android.backup.PetBackupCodec
 import pl.cybercat.android.backup.PetBackupSnapshot
+import pl.cybercat.android.behavior.CatAutonomySettingsStore
 import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.overlay.CyberCatOverlayService
 import pl.cybercat.android.pet.PetAction
@@ -64,17 +65,20 @@ class MainActivity : Activity() {
     private val personalityStore by lazy { PersonalityMemoryStore(applicationContext) }
     private val assistantSettingsStore by lazy { AssistantSettingsStore(applicationContext) }
     private val conversationMemoryStore by lazy { ConversationMemoryStore(applicationContext) }
+    private val autonomySettingsStore by lazy { CatAutonomySettingsStore(applicationContext) }
     private val assistantExecutor = Executors.newSingleThreadExecutor()
 
     private lateinit var modelEndpointInput: EditText
     private lateinit var modelNameInput: EditText
     private lateinit var modelStatusView: TextView
     private lateinit var conversationMemoryCheckBox: CheckBox
+    private lateinit var autonomyEnabledCheckBox: CheckBox
     private var pendingBackupJson: String? = null
 
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady = false
     private var lastAssistantReply = "Cześć! Jestem Cyber Kotek."
+    private var lastAssistantEmotion = CatEmotion.CURIOSITY
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,6 +205,31 @@ class MainActivity : Activity() {
         }
         root.addView(conversationMemoryCheckBox, matchWrap())
 
+        addSpace(root, 12)
+        addSectionTitle(root, "AUTONOMIA CYBER KOTKA")
+        autonomyEnabledCheckBox = CheckBox(this).apply {
+            text = "Pozwól kotkowi na samodzielne, drobne zachowania"
+            textSize = 13f
+            setTextColor(Color.rgb(205, 215, 232))
+            isChecked = autonomySettingsStore.isEnabled()
+            setOnCheckedChangeListener { _, enabled ->
+                autonomySettingsStore.setEnabled(enabled)
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enabled) "Autonomia kotka włączona." else "Autonomia kotka wyłączona.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        root.addView(autonomyEnabledCheckBox, matchWrap())
+        val autonomyHint = TextView(this).apply {
+            text = "Kotek może zareagować po około 90 sekundach bez kontaktu. Częstotliwość jest ograniczona. Zachowania nie zużywają energii ani innych zasobów gry."
+            textSize = 12f
+            setTextColor(Color.rgb(160, 180, 200))
+            setPadding(0, 0, 0, dp(8))
+        }
+        root.addView(autonomyHint, matchWrap())
+
         addSpace(root, 18)
         addSectionTitle(root, "ROZMOWA Z CYBER KOTKIEM")
 
@@ -273,7 +302,7 @@ class MainActivity : Activity() {
         }
 
         val note = TextView(this).apply {
-            text = "Mikrofon działa wyłącznie po naciśnięciu przycisku. Rozmowa jest tymczasowa, chyba że włączysz trwałą pamięć. Stan Tamagotchi i osobowość pozostają lokalne. Lokalny AI jest domyślnie wyłączony; po włączeniu do serwera LAN trafia bieżąca wiadomość, do 8 poprzednich wymian oraz kontekst stanu gry."
+            text = "Mikrofon działa wyłącznie po naciśnięciu przycisku — bez nasłuchiwania w tle. Głos TTS można odczytać ręcznie, a tempo i ton są dopasowane do ostatniej emocji. Autonomiczne zachowania są lokalne i można je wyłączyć. Pamięć rozmowy jest opcjonalna."
             textSize = 13f
             setTextColor(Color.rgb(180, 190, 210))
             setPadding(0, dp(20), 0, 0)
@@ -362,6 +391,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyAssistantEmotion(emotion: CatEmotion) {
+        lastAssistantEmotion = emotion
         if (!Settings.canDrawOverlays(this)) return
         val intent = Intent(this, CyberCatOverlayService::class.java).apply {
             action = CyberCatOverlayService.ACTION_SET_EMOTION
@@ -677,6 +707,19 @@ class MainActivity : Activity() {
             Toast.makeText(this, "Polski głos TTS nie jest jeszcze dostępny.", Toast.LENGTH_SHORT).show()
             return
         }
+        val (speechRate, pitch) = when (lastAssistantEmotion) {
+            CatEmotion.SLEEPINESS, CatEmotion.CALM, CatEmotion.RELIEF ->
+                0.88f to 0.96f
+            CatEmotion.JOY, CatEmotion.EXCITEMENT, CatEmotion.AMAZEMENT, CatEmotion.MISCHIEF ->
+                1.06f to 1.06f
+            CatEmotion.COMPASSION, CatEmotion.TENDERNESS, CatEmotion.LONGING ->
+                0.92f to 0.94f
+            CatEmotion.ANGER, CatEmotion.FRUSTRATION, CatEmotion.IRRITATION ->
+                0.98f to 0.96f
+            else -> 1.0f to 1.0f
+        }
+        textToSpeech?.setSpeechRate(speechRate)
+        textToSpeech?.setPitch(pitch)
         textToSpeech?.speak(
             lastAssistantReply,
             TextToSpeech.QUEUE_FLUSH,

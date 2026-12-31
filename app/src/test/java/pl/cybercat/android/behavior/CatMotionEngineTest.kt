@@ -30,6 +30,30 @@ class CatMotionEngineTest {
     }
 
     @Test
+    fun veryLowEnergyNeverSelectsRunningMovement() {
+        val engine = CatMotionEngine(
+            startX = 120,
+            startY = 500,
+            density = 1f,
+            random = Random(23)
+        )
+        var now = 1_000L
+        repeat(100) {
+            val frame = engine.step(
+                minX = 0,
+                maxX = 700,
+                nowMs = now,
+                deltaMs = 33L,
+                energy = 10,
+                playfulness = 100,
+                calmness = 0
+            )
+            assertTrue(frame.state != CatMotionState.RUN)
+            now += 33L
+        }
+    }
+
+    @Test
     fun draggedPositionBecomesNewMotionOrigin() {
         val engine = CatMotionEngine(
             startX = 50,

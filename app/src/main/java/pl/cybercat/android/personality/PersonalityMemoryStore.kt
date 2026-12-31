@@ -2,6 +2,7 @@ package pl.cybercat.android.personality
 
 import android.content.Context
 import android.content.SharedPreferences
+import pl.cybercat.android.behavior.CatRoutineBehavior
 import pl.cybercat.android.pet.PetAction
 
 /**
@@ -37,6 +38,34 @@ class PersonalityMemoryStore(context: Context) {
             editor.putInt(countKey(action), counts[action] ?: 0)
         }
         editor.apply()
+    }
+
+    /**
+     * Autonomous routines influence character traits very slowly, without
+     * counting as a user interaction or changing Tamagotchi needs.
+     */
+    fun recordRoutineBehavior(
+        behavior: CatRoutineBehavior,
+        occurredAtEpochMs: Long = System.currentTimeMillis()
+    ): Boolean = synchronized(LOCK) {
+        val lastInfluence = preferences.getLong(KEY_LAST_ROUTINE_INFLUENCE, 0L)
+        if (occurredAtEpochMs - lastInfluence < ROUTINE_INFLUENCE_INTERVAL_MS) {
+            return@synchronized false
+        }
+
+        val current = readSnapshot()
+        val profile = engine.evolveFromRoutine(current.profile, behavior)
+
+        preferences.edit()
+            .putInt(KEY_AFFECTION, profile.affection)
+            .putInt(KEY_PLAYFULNESS, profile.playfulness)
+            .putInt(KEY_CURIOSITY, profile.curiosity)
+            .putInt(KEY_CALMNESS, profile.calmness)
+            .putInt(KEY_INDEPENDENCE, profile.independence)
+            .putLong(KEY_LAST_ROUTINE_INFLUENCE, occurredAtEpochMs)
+            .putInt(KEY_ROUTINE_EVENTS, preferences.getInt(KEY_ROUTINE_EVENTS, 0) + 1)
+            .apply()
+        true
     }
 
     fun recordAction(
@@ -112,6 +141,9 @@ class PersonalityMemoryStore(context: Context) {
         const val KEY_INDEPENDENCE = "independence"
         const val KEY_INTERACTIONS = "interactions"
         const val KEY_MEMORIES = "memories"
+        const val KEY_LAST_ROUTINE_INFLUENCE = "last_routine_influence"
+        const val KEY_ROUTINE_EVENTS = "routine_events"
+        const val ROUTINE_INFLUENCE_INTERVAL_MS = 15 * 60 * 1000L
         const val MAX_MEMORIES = 20
         val LOCK = Any()
     }
