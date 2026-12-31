@@ -1,0 +1,98 @@
+package pl.cybercat.android.personality
+
+import android.content.Context
+import android.content.SharedPreferences
+import pl.cybercat.android.pet.PetAction
+
+/**
+ * Local-only personality and episodic memory store.
+ * The journal stores action identifiers and timestamps, never free-form
+ * user text, contacts, location, microphone recordings or account data.
+ */
+class PersonalityMemoryStore(context: Context) {
+    private val preferences: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val engine = PersonalityEngine()
+
+    fun snapshot(): PersonalitySnapshot = synchronized(LOCK) {
+        readSnapshot()
+    }
+
+    fun recordAction(
+        action: PetAction,
+        occurredAtEpochMs: Long = System.currentTimeMillis()
+    ): PersonalitySnapshot = synchronized(LOCK) {
+        val current = readSnapshot()
+        val nextProfile = engine.evolve(current.profile, action)
+        val counts = current.actionCounts.toMutableMap()
+        counts[action] = (counts[action] ?: 0) + 1
+        val memories = (listOf(MemoryEvent(action, occurredAtEpochMs)) +
+            current.recentMemories).take(MAX_MEMORIES)
+
+        val editor = preferences.edit()
+            .putInt(KEY_AFFECTION, nextProfile.affection)
+            .putInt(KEY_PLAYFULNESS, nextProfile.playfulness)
+            .putInt(KEY_CURIOSITY, nextProfile.curiosity)
+            .putInt(KEY_CALMNESS, nextProfile.calmness)
+            .putInt(KEY_INDEPENDENCE, nextProfile.independence)
+            .putInt(KEY_INTERACTIONS, nextProfile.interactions)
+            .putString(KEY_MEMORIES, encodeMemories(memories))
+
+        PetAction.values().forEach { item ->
+            editor.putInt(countKey(item), counts[item] ?: 0)
+        }
+        editor.apply()
+
+        PersonalitySnapshot(nextProfile, memories, counts)
+    }
+
+    private fun readSnapshot(): PersonalitySnapshot {
+        val profile = PersonalityProfile(
+            affection = preferences.getInt(KEY_AFFECTION, 45),
+            playfulness = preferences.getInt(KEY_PLAYFULNESS, 50),
+            curiosity = preferences.getInt(KEY_CURIOSITY, 55),
+            calmness = preferences.getInt(KEY_CALMNESS, 50),
+            independence = preferences.getInt(KEY_INDEPENDENCE, 40),
+            interactions = preferences.getInt(KEY_INTERACTIONS, 0)
+        ).normalized()
+
+        val memories = decodeMemories(preferences.getString(KEY_MEMORIES, "").orEmpty())
+        val counts = PetAction.values().associateWith { action ->
+            preferences.getInt(countKey(action), 0).coerceAtLeast(0)
+        }
+        return PersonalitySnapshot(profile, memories, counts)
+    }
+
+    private fun encodeMemories(memories: List<MemoryEvent>): String =
+        memories.joinToString(";") { "${it.occurredAtEpochMs},${it.action.name}" }
+
+    private fun decodeMemories(raw: String): List<MemoryEvent> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(';').mapNotNull { entry ->
+            val separator = entry.indexOf(',')
+            if (separator <= 0 || separator >= entry.lastIndex) return@mapNotNull null
+            val timestamp = entry.substring(0, separator).toLongOrNull()
+                ?: return@mapNotNull null
+            val action = runCatching {
+                PetAction.valueOf(entry.substring(separator + 1))
+            }.getOrNull() ?: return@mapNotNull null
+            MemoryEvent(action, timestamp)
+        }.take(MAX_MEMORIES)
+    }
+
+    private fun countKey(action: PetAction): String = "count_${action.name.lowercase()}"
+
+    private companion object {
+        const val PREFS_NAME = "cyber_cat_personality_v1"
+        const val KEY_AFFECTION = "affection"
+        const val KEY_PLAYFULNESS = "playfulness"
+        const val KEY_CURIOSITY = "curiosity"
+        const val KEY_CALMNESS = "calmness"
+        const val KEY_INDEPENDENCE = "independence"
+        const val KEY_INTERACTIONS = "interactions"
+        const val KEY_MEMORIES = "memories"
+        const val MAX_MEMORIES = 20
+        val LOCK = Any()
+    }
+}

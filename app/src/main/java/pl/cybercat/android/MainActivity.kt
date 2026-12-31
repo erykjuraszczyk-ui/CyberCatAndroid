@@ -20,12 +20,17 @@ import pl.cybercat.android.overlay.CyberCatOverlayService
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetStateStore
 import pl.cybercat.android.pet.PetStatusFormatter
+import pl.cybercat.android.personality.PersonalityMemoryStore
+import pl.cybercat.android.personality.PersonalityStatusFormatter
 
 class MainActivity : Activity() {
 
     private lateinit var statusView: TextView
     private lateinit var petStatsView: TextView
+    private lateinit var personalityView: TextView
+    private lateinit var memoryView: TextView
     private val petStore by lazy { PetStateStore(applicationContext) }
+    private val personalityStore by lazy { PersonalityMemoryStore(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,6 +85,22 @@ class MainActivity : Activity() {
         }
         root.addView(petStatsView, matchWrap())
 
+        personalityView = TextView(this).apply {
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setBackgroundColor(Color.rgb(25, 34, 52))
+        }
+        root.addView(personalityView, matchWrap())
+
+        memoryView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(205, 215, 232))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setBackgroundColor(Color.rgb(20, 28, 44))
+        }
+        root.addView(memoryView, matchWrap())
+
         addSpace(root, 18)
         addButton(root, "1. Zezwól na wyświetlanie nad aplikacjami") {
             openOverlaySettings()
@@ -127,7 +148,9 @@ class MainActivity : Activity() {
 
     private fun performCareAction(action: PetAction) {
         val state = petStore.perform(action)
+        personalityStore.recordAction(action)
         petStatsView.text = PetStatusFormatter.summary(state)
+        updatePersonalityViews()
         sendServiceAction(CyberCatOverlayService.ACTION_REFRESH_PET)
         val message = when (action) {
             PetAction.PET -> "Kotek mruczy z zadowolenia."
@@ -141,7 +164,15 @@ class MainActivity : Activity() {
     private fun updatePetStatus() {
         if (::petStatsView.isInitialized) {
             petStatsView.text = PetStatusFormatter.summary(petStore.getState())
+            updatePersonalityViews()
         }
+    }
+
+    private fun updatePersonalityViews() {
+        if (!::personalityView.isInitialized || !::memoryView.isInitialized) return
+        val snapshot = personalityStore.snapshot()
+        personalityView.text = PersonalityStatusFormatter.profileText(snapshot)
+        memoryView.text = PersonalityStatusFormatter.memoryText(snapshot)
     }
 
     private fun startCat() {

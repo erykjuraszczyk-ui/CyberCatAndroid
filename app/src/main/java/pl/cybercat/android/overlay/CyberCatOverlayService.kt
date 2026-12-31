@@ -27,6 +27,8 @@ import pl.cybercat.android.behavior.EmotionEngine
 import pl.cybercat.android.behavior.EmotionSource
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetStateStore
+import pl.cybercat.android.personality.PersonalityEngine
+import pl.cybercat.android.personality.PersonalityMemoryStore
 import kotlin.math.max
 import kotlin.math.min
 
@@ -35,6 +37,8 @@ class CyberCatOverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val emotionEngine = EmotionEngine()
     private lateinit var petStore: PetStateStore
+    private lateinit var personalityStore: PersonalityMemoryStore
+    private val personalityEngine = PersonalityEngine()
     private val emotions = CatEmotion.values()
 
     private lateinit var windowManager: WindowManager
@@ -110,6 +114,7 @@ class CyberCatOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         petStore = PetStateStore(applicationContext)
+        personalityStore = PersonalityMemoryStore(applicationContext)
         createNotificationChannel()
         screenActive = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
         registerScreenReceiver()
@@ -260,12 +265,12 @@ class CyberCatOverlayService : Service() {
 
     private fun applyPetMood() {
         val state = petStore.getState()
-        val mood = when {
-            state.energy <= 25 -> CatEmotion.SLEEPINESS
-            state.satiety <= 25 -> CatEmotion.CURIOSITY
-            state.happiness <= 25 -> CatEmotion.SADNESS
-            state.curiosity <= 25 -> CatEmotion.BOREDOM
-            else -> CatEmotion.GRATITUDE
+        val snapshot = personalityStore.snapshot()
+        val latestAction = snapshot.recentMemories.firstOrNull()?.action
+        val mood = if (latestAction == null) {
+            personalityEngine.idleEmotion(snapshot.profile, state)
+        } else {
+            personalityEngine.emotionFor(latestAction, snapshot.profile, state)
         }
         emotionEngine.request(mood, EmotionSource.PET_INTERACTION)
         overlayView?.setEmotion(mood)
@@ -273,11 +278,13 @@ class CyberCatOverlayService : Service() {
     }
 
     private fun handlePetTap() {
-        // A tap on the visible cat is a petting interaction, not a random mood change.
-        petStore.perform(PetAction.PET)
-        emotionEngine.request(CatEmotion.LOVE, EmotionSource.PET_INTERACTION)
-        overlayView?.setEmotion(CatEmotion.LOVE)
-        lastDisplayedEmotion = CatEmotion.LOVE
+        // A tap is a petting event saved in the local personality journal.
+        val state = petStore.perform(PetAction.PET)
+        val snapshot = personalityStore.recordAction(PetAction.PET)
+        val emotion = personalityEngine.emotionFor(PetAction.PET, snapshot.profile, state)
+        emotionEngine.request(emotion, EmotionSource.PET_INTERACTION)
+        overlayView?.setEmotion(emotion)
+        lastDisplayedEmotion = emotion
     }
 
     private fun showNextEmotion() {
