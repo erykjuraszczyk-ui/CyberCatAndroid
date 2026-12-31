@@ -25,6 +25,8 @@ import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.behavior.CatMotionEngine
 import pl.cybercat.android.behavior.EmotionEngine
 import pl.cybercat.android.behavior.EmotionSource
+import pl.cybercat.android.pet.PetAction
+import pl.cybercat.android.pet.PetStateStore
 import kotlin.math.max
 import kotlin.math.min
 
@@ -32,6 +34,7 @@ class CyberCatOverlayService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val emotionEngine = EmotionEngine()
+    private lateinit var petStore: PetStateStore
     private val emotions = CatEmotion.values()
 
     private lateinit var windowManager: WindowManager
@@ -106,6 +109,7 @@ class CyberCatOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        petStore = PetStateStore(applicationContext)
         createNotificationChannel()
         screenActive = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
         registerScreenReceiver()
@@ -195,7 +199,7 @@ class CyberCatOverlayService : Service() {
         val view = CatOverlayView(this).apply {
             windowX = initialX
             windowY = initialY
-            onTap = { showNextEmotion() }
+            onTap = { handlePetTap() }
             onUserDrag = { x, y, dragging -> moveByUser(x, y, dragging) }
         }
 
@@ -240,6 +244,15 @@ class CyberCatOverlayService : Service() {
             stopOverlay()
             stopSelf()
         }
+    }
+
+
+    private fun handlePetTap() {
+        // A tap on the visible cat is a petting interaction, not a random mood change.
+        petStore.perform(PetAction.PET)
+        emotionEngine.request(CatEmotion.LOVE, EmotionSource.PET_INTERACTION)
+        overlayView?.setEmotion(CatEmotion.LOVE)
+        lastDisplayedEmotion = CatEmotion.LOVE
     }
 
     private fun showNextEmotion() {
