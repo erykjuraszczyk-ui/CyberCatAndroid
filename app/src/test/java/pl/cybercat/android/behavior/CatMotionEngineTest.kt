@@ -68,4 +68,28 @@ class CatMotionEngineTest {
         assertTrue(frame.x in 0..600)
         assertTrue(frame.y == 240)
     }
+
+    @Test fun laserChaseStopsAtItsCurrentPositionWhenCaught() {
+        val engine = CatMotionEngine(10, 10, 1f, Random(17))
+        engine.chaseTo(120, 90, 0, 120, 0, 90)
+        var frame = engine.step(0, 120, 1_000L, 33L, minY = 0, maxY = 90)
+        repeat(30) {
+            frame = engine.step(0, 120, 1_033L + it * 33L, 33L, minY = 0, maxY = 90)
+        }
+        engine.holdPosition()
+        val held = engine.step(0, 120, 100_000L, 33L, minY = 0, maxY = 90)
+        assertTrue(held.x == frame.x)
+        assertTrue(held.y == frame.y)
+        assertTrue(held.state == CatMotionState.IDLE)
+    }
+
+    @Test fun laserCanBeMovedToANewTargetAfterHolding() {
+        val engine = CatMotionEngine(10, 10, 1f, Random(19))
+        engine.holdPosition()
+        engine.chaseTo(150, 100, 0, 200, 0, 120)
+        val frame = engine.step(0, 200, 1_000L, 33L, minY = 0, maxY = 120)
+        assertTrue(frame.state == CatMotionState.RUN)
+        assertTrue(frame.x > 10 || frame.y > 10)
+    }
+
 }

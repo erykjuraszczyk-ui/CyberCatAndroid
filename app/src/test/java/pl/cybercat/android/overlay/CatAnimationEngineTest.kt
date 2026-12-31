@@ -46,4 +46,32 @@ class CatAnimationEngineTest {
         assertEquals(first, sameCycle, 0.0001f)
         assertEquals(0f, engine.frameAt(500L, CatMotionState.IDLE).blink, 0f)
     }
+
+    @Test fun fourPawGaitMovesFrontAndRearPairsInOppositePhases() {
+        val engine = CatAnimationEngine()
+        val frame = engine.frameAt(425L, CatMotionState.WALK)
+        assertTrue(kotlin.math.abs(frame.pawSwing) > 0.1f)
+        assertTrue(kotlin.math.abs(frame.rearPawSwing) > 0.1f)
+        assertTrue(frame.pawSwing * frame.rearPawSwing < 0f)
+    }
+
+    @Test fun sitSleepAndGroomHaveDistinctRestingPoses() {
+        val engine = CatAnimationEngine()
+        val sitting = engine.frameAt(1_000L, CatMotionState.IDLE, CatExpressiveAction.SIT, 0.5f)
+        val sleeping = engine.frameAt(1_000L, CatMotionState.IDLE, CatExpressiveAction.SLEEP, 0.5f)
+        val grooming = engine.frameAt(1_000L, CatMotionState.IDLE, CatExpressiveAction.GROOM, 0.5f)
+        assertTrue(sleeping.blink >= 0.99f)
+        assertTrue(sleeping.bodyScaleY < sitting.bodyScaleY)
+        assertTrue(grooming.headTilt > sitting.headTilt)
+        assertTrue(kotlin.math.abs(grooming.pawSwing) > kotlin.math.abs(sitting.pawSwing))
+    }
+
+    @Test fun pounceCompressesTheBodyForTheCatchAnimation() {
+        val engine = CatAnimationEngine()
+        val neutral = engine.frameAt(1_000L, CatMotionState.IDLE)
+        val pounce = engine.frameAt(1_000L, CatMotionState.IDLE, CatExpressiveAction.POUNCE, 0.25f)
+        assertTrue(pounce.bodyScaleY < neutral.bodyScaleY)
+        assertTrue(pounce.bodyOffsetY < neutral.bodyOffsetY)
+    }
+
 }

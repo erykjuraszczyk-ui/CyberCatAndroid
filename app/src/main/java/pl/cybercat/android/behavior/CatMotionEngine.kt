@@ -26,6 +26,14 @@ class CatMotionEngine(
 
     init { require(density > 0f) }
 
+    /** Holds the cat at its current position until another explicit target is set. */
+    fun holdPosition() {
+        targetX = x
+        targetY = y
+        state = CatMotionState.IDLE
+        stateUntilMs = Long.MAX_VALUE
+    }
+
     fun moveTo(newX: Int, newY: Int) {
         x = newX.toFloat()
         y = newY.toFloat()

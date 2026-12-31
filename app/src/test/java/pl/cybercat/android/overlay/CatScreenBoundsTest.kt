@@ -29,4 +29,15 @@ class CatScreenBoundsTest {
         assertEquals(bounds.minX, bounds.maxX)
         assertEquals(bounds.minY, bounds.maxY)
     }
+
+    @Test fun smallLaserPointCanMoveCloserToDisplayEdgesThanTheCatWindow() {
+        val insets = CatScreenInsets(left = 0, top = 72, right = 0, bottom = 96)
+        val cat = CatScreenBounds.calculate(1080, 2400, 468, insets, 12)
+        val laser = CatScreenBounds.calculate(1080, 2400, 90, insets, 12)
+        assertEquals(true, laser.maxX > cat.maxX)
+        assertEquals(true, laser.maxY > cat.maxY)
+        assertEquals(cat.minX, laser.minX)
+        assertEquals(cat.minY, laser.minY)
+    }
+
 }

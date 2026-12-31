@@ -347,6 +347,9 @@ class MainActivity : Activity() {
         addButton(root, "Pogłaszcz kotka") { performCareAction(PetAction.PET) }
         addButton(root, "Daj wirtualną przekąskę") { performCareAction(PetAction.SNACK) }
         addButton(root, "Pobaw się z kotkiem") { performCareAction(PetAction.PLAY) }
+        addButton(root, "Wskaźnik świetlny — Kotek będzie go gonił") {
+            sendServiceAction(CyberCatOverlayService.ACTION_TOGGLE_LASER)
+        }
         addButton(root, "Czas na odpoczynek") { performCareAction(PetAction.REST) }
         addButton(root, "Eksportuj zapis Tamagotchi") { exportPetBackup() }
         addButton(root, "Importuj zapis Tamagotchi") { importPetBackup() }

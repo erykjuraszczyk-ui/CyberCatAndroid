@@ -62,6 +62,9 @@ class CyberCatOverlayService : Service() {
     private var overlayView: CatOverlayView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var motionEngine: CatMotionEngine? = null
+    private var laserPointerView: LaserPointerView? = null
+    private var laserLayoutParams: WindowManager.LayoutParams? = null
+    private var laserCaught = false
 
     private var screenWidth = 0
     private var screenHeight = 0
@@ -69,6 +72,10 @@ class CyberCatOverlayService : Service() {
     private var safeMaxX = 0
     private var safeMinY = 0
     private var safeMaxY = 0
+    private var laserMinX = 0
+    private var laserMaxX = 0
+    private var laserMinY = 0
+    private var laserMaxY = 0
     private var lastBoundsRefreshAtMs = 0L
     private var isUserDragging = false
     private var lastFrameAt = 0L
@@ -124,10 +131,23 @@ class CyberCatOverlayService : Service() {
                         return
                     }
                 }
+                laserLayoutParams?.let { laserParams ->
+                    val oldX = laserParams.x
+                    val oldY = laserParams.y
+                    laserParams.x = laserParams.x.coerceIn(laserMinX, laserMaxX)
+                    laserParams.y = laserParams.y.coerceIn(laserMinY, laserMaxY)
+                    if (oldX != laserParams.x || oldY != laserParams.y) {
+                        laserPointerView?.let { dot ->
+                            runCatching { windowManager.updateViewLayout(dot, laserParams) }
+                            dot.setWindowPosition(laserParams.x, laserParams.y)
+                        }
+                    }
+                }
             }
 
             if (!isUserDragging) {
-                if (now - lastRoutineEvaluationAtMs >= ROUTINE_EVALUATION_INTERVAL_MS) {
+                val laserActive = laserPointerView != null
+                if (!laserActive && now - lastRoutineEvaluationAtMs >= ROUTINE_EVALUATION_INTERVAL_MS) {
                     lastRoutineEvaluationAtMs = now
                     evaluateAutonomousRoutine(now)
                 }
@@ -140,11 +160,32 @@ class CyberCatOverlayService : Service() {
                     energy = motionEnergy,
                     playfulness = motionPlayfulness,
                     calmness = motionCalmness,
-                    minY = if (roamingEnabled) safeMinY else params.y,
-                    maxY = if (roamingEnabled) safeMaxY else params.y
+                    minY = if (roamingEnabled || laserActive) safeMinY else params.y,
+                    maxY = if (roamingEnabled || laserActive) safeMaxY else params.y
                 )
                 params.x = frame.x
                 params.y = frame.y
+                if (laserActive && !laserCaught) {
+                    val laserParams = laserLayoutParams
+                    if (laserParams != null) {
+                        val catCenterX = params.x + params.width / 2
+                        val catCenterY = params.y + params.height / 2
+                        val laserCenterX = laserParams.x + laserParams.width / 2
+                        val laserCenterY = laserParams.y + laserParams.height / 2
+                        val dx = (catCenterX - laserCenterX).toFloat()
+                        val dy = (catCenterY - laserCenterY).toFloat()
+                        if (sqrt(dx * dx + dy * dy) <= dp(90)) {
+                            laserCaught = true
+                            motion.holdPosition()
+                            view.showSpeech("Mam cię!")
+                            view.playAction(CatExpressiveAction.POUNCE, 900L)
+                            val caughtEmotion = CatEmotion.AMAZEMENT
+                            emotionEngine.request(caughtEmotion, EmotionSource.PET_INTERACTION)
+                            view.setEmotion(caughtEmotion)
+                            lastDisplayedEmotion = caughtEmotion
+                        }
+                    }
+                }
                 try {
                     windowManager.updateViewLayout(view, params)
                     view.setWindowPosition(params.x, params.y)
@@ -240,6 +281,11 @@ class CyberCatOverlayService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
+        }
+
+        if (intent?.action == ACTION_TOGGLE_LASER) {
+            toggleLaserPointer()
+            return START_STICKY
         }
 
         if (intent?.action == ACTION_SET_EMOTION) {
@@ -357,17 +403,29 @@ class CyberCatOverlayService : Service() {
         if (top == 0) top = systemDimension("status_bar_height")
         if (bottom == 0) bottom = systemDimension("navigation_bar_height")
 
+        val screenInsets = CatScreenInsets(left, top, right, bottom)
         val bounds = CatScreenBounds.calculate(
             screenWidth = screenWidth,
             screenHeight = screenHeight,
             catSize = catSizePx,
-            insets = CatScreenInsets(left, top, right, bottom),
+            insets = screenInsets,
+            margin = dp(6)
+        )
+        val laserBounds = CatScreenBounds.calculate(
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            catSize = dp(30),
+            insets = screenInsets,
             margin = dp(6)
         )
         safeMinX = bounds.minX
         safeMaxX = bounds.maxX
         safeMinY = bounds.minY
         safeMaxY = bounds.maxY
+        laserMinX = laserBounds.minX
+        laserMaxX = laserBounds.maxX
+        laserMinY = laserBounds.minY
+        laserMaxY = laserBounds.maxY
     }
 
     private fun systemDimension(name: String): Int {
@@ -375,6 +433,107 @@ class CyberCatOverlayService : Service() {
         return if (resourceId != 0) {
             runCatching { resources.getDimensionPixelSize(resourceId) }.getOrDefault(0)
         } else 0
+    }
+
+    private fun toggleLaserPointer() {
+        if (laserPointerView != null) {
+            removeLaserPointer()
+            layoutParams?.let { params -> motionEngine?.moveTo(params.x, params.y) }
+            overlayView?.showSpeech("Koniec polowania.")
+            overlayView?.playAction(CatExpressiveAction.SIT, 900L)
+            noteUserInteraction()
+            return
+        }
+
+        val catParams = layoutParams ?: return
+        val dotSize = dp(30)
+        val startX = (catParams.x + dp(190)).coerceIn(laserMinX, laserMaxX)
+        val startY = (catParams.y + dp(65)).coerceIn(laserMinY, laserMaxY)
+        val dot = LaserPointerView(this).apply {
+            setWindowPosition(startX, startY)
+            onPositionChanged = { x, y, dragging -> moveLaserPointer(x, y, dragging) }
+            onTap = {
+                removeLaserPointer()
+                layoutParams?.let { params -> motionEngine?.moveTo(params.x, params.y) }
+                overlayView?.showSpeech("Zabawa była super!")
+                overlayView?.playAction(CatExpressiveAction.GREET, 1_000L)
+                noteUserInteraction()
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            dotSize,
+            dotSize,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = startX
+            y = startY
+        }
+
+        try {
+            windowManager.addView(dot, params)
+            laserPointerView = dot
+            laserLayoutParams = params
+            laserCaught = false
+            chaseLaserTarget(startX, startY, dotSize)
+            overlayView?.showSpeech("Złap światełko!")
+            overlayView?.playAction(CatExpressiveAction.PLAY, 1_000L)
+            noteUserInteraction()
+        } catch (_: Exception) {
+            laserPointerView = null
+            laserLayoutParams = null
+            laserCaught = false
+        }
+    }
+
+    private fun moveLaserPointer(x: Int, y: Int, dragging: Boolean) {
+        val dot = laserPointerView ?: return
+        val params = laserLayoutParams ?: return
+        params.x = x.coerceIn(laserMinX, laserMaxX)
+        params.y = y.coerceIn(laserMinY, laserMaxY)
+        try {
+            windowManager.updateViewLayout(dot, params)
+            dot.setWindowPosition(params.x, params.y)
+            laserCaught = false
+            chaseLaserTarget(params.x, params.y, params.width)
+            if (!dragging) noteUserInteraction()
+        } catch (_: Exception) {
+            removeLaserPointer()
+        }
+    }
+
+    private fun chaseLaserTarget(pointerX: Int, pointerY: Int, pointerSize: Int) {
+        val catParams = layoutParams ?: return
+        val targetCatX = pointerX + pointerSize / 2 - catParams.width / 2
+        val targetCatY = pointerY + pointerSize / 2 - catParams.height / 2
+        motionEngine?.chaseTo(
+            targetCatX,
+            targetCatY,
+            safeMinX,
+            safeMaxX,
+            safeMinY,
+            safeMaxY
+        )
+        overlayView?.setMotion(
+            CatMotionState.RUN,
+            if (targetCatX < catParams.x) -1 else 1
+        )
+    }
+
+    private fun removeLaserPointer() {
+        laserPointerView?.let { dot ->
+            try {
+                windowManager.removeViewImmediate(dot)
+            } catch (_: Exception) {
+                // The system may already have removed the dot window.
+            }
+        }
+        laserPointerView = null
+        laserLayoutParams = null
+        laserCaught = false
     }
 
     private fun moveByUser(x: Int, y: Int, dragging: Boolean) {
@@ -425,8 +584,38 @@ class CyberCatOverlayService : Service() {
             AUTONOMOUS_EMOTION_DURATION_MS
         )
         if (accepted) {
-            overlayView?.setEmotion(behavior.emotion)
+            val view = overlayView
+            view?.setEmotion(behavior.emotion)
             lastDisplayedEmotion = behavior.emotion
+
+            when (behavior) {
+                CatRoutineBehavior.GREET -> {
+                    view?.showSpeech("Dzień dobry!")
+                    view?.playAction(CatExpressiveAction.GREET, 1_200L)
+                }
+                CatRoutineBehavior.PLAY -> {
+                    view?.showSpeech("Pobawmy się!")
+                    view?.playAction(CatExpressiveAction.PLAY, 1_600L)
+                }
+                CatRoutineBehavior.GROOM -> {
+                    view?.showSpeech("Chwila na pielęgnację.")
+                    view?.playAction(CatExpressiveAction.GROOM, 3_200L)
+                }
+                CatRoutineBehavior.REST -> {
+                    view?.showSpeech("Odpocznę chwilkę.")
+                    view?.playAction(CatExpressiveAction.SIT, 3_600L)
+                }
+                CatRoutineBehavior.NAP -> {
+                    view?.showSpeech("Mrr... pora na drzemkę.")
+                    view?.playAction(CatExpressiveAction.SLEEP, 6_000L)
+                }
+                CatRoutineBehavior.WATCH -> {
+                    view?.showSpeech("Obserwuję otoczenie.")
+                    view?.playAction(CatExpressiveAction.SIT, 2_800L)
+                }
+                CatRoutineBehavior.EXPLORE -> view?.playAction(CatExpressiveAction.NONE, 400L)
+            }
+
             if (personalityStore.recordRoutineBehavior(behavior)) {
                 refreshMotionTuning()
             }
@@ -545,6 +734,7 @@ class CyberCatOverlayService : Service() {
 
     private fun stopOverlay() {
         handler.removeCallbacks(frameLoop)
+        removeLaserPointer()
         overlayView?.let { view ->
             try {
                 windowManager.removeViewImmediate(view)
@@ -597,6 +787,7 @@ class CyberCatOverlayService : Service() {
         const val ACTION_REFRESH_PET = "pl.cybercat.android.action.REFRESH_PET"
         const val ACTION_SET_EMOTION = "pl.cybercat.android.action.SET_EMOTION"
         const val ACTION_RELOAD_SPRITES = "pl.cybercat.android.action.RELOAD_SPRITES"
+        const val ACTION_TOGGLE_LASER = "pl.cybercat.android.action.TOGGLE_LASER"
         const val EXTRA_EMOTION = "emotion_name"
         const val EXTRA_DURATION_MS = "emotion_duration_ms"
 

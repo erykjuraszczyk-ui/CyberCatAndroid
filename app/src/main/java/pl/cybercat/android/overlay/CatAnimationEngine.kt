@@ -6,14 +6,9 @@ import kotlin.math.sin
 import pl.cybercat.android.behavior.CatMotionState
 
 enum class CatExpressiveAction {
-    NONE,
-    GREET,
-    PLAY,
-    STRETCH,
-    REST
+    NONE, GREET, PLAY, STRETCH, REST, SIT, SLEEP, GROOM, POUNCE
 }
 
-/** A time-based pose used by the overlay renderer. Values are canvas units/degrees. */
 data class CatAnimationFrame(
     val bodyOffsetY: Float,
     val bodyScale: Float,
@@ -23,10 +18,11 @@ data class CatAnimationFrame(
     val blink: Float,
     val headTilt: Float,
     val pawSwing: Float,
-    val bodyScaleY: Float
+    val bodyScaleY: Float,
+    val rearPawSwing: Float
 )
 
-/** Procedural animation of the torso, tail, head, ears, blink, paws and user-triggered actions. */
+/** Procedural four-paw gait plus natural idle actions and user-triggered reactions. */
 class CatAnimationEngine(
     private val blinkPeriodMs: Long = 4_300L,
     private val blinkDurationMs: Long = 150L
@@ -56,23 +52,25 @@ class CatAnimationEngine(
             CatMotionState.RUN -> bounce * 3.8f
         }
         val blinkPhase = nowMs.coerceAtLeast(0L) % blinkPeriodMs
-        val blink = when {
+        val naturalBlink = when {
             blinkPhase < blinkDurationMs / 2L -> blinkPhase.toFloat() / (blinkDurationMs / 2f)
             blinkPhase < blinkDurationMs -> (blinkDurationMs - blinkPhase).toFloat() / (blinkDurationMs / 2f)
             else -> 0f
         }.coerceIn(0f, 1f)
         val pawAmplitude = when (motion) {
             CatMotionState.IDLE -> 1.4f
-            CatMotionState.WALK -> 8f
-            CatMotionState.RUN -> 15f
+            CatMotionState.WALK -> 12f
+            CatMotionState.RUN -> 20f
         }
-        val headAmplitude = if (motion == CatMotionState.IDLE) 2.4f else 1.6f
-
         val actionOffset = when (action) {
             CatExpressiveAction.GREET -> -2.5f * pulse
             CatExpressiveAction.PLAY -> -7f * abs(sin(progress * PI * 4.0)).toFloat()
             CatExpressiveAction.STRETCH -> -3.5f * pulse
             CatExpressiveAction.REST -> 2.5f * pulse
+            CatExpressiveAction.SIT -> 1.8f * pulse
+            CatExpressiveAction.SLEEP -> 3.5f * pulse
+            CatExpressiveAction.GROOM -> 1.0f * pulse
+            CatExpressiveAction.POUNCE -> -9f * abs(sin(progress * PI * 2.0)).toFloat()
             CatExpressiveAction.NONE -> 0f
         }
         val actionHeadTilt = when (action) {
@@ -80,37 +78,49 @@ class CatAnimationEngine(
             CatExpressiveAction.PLAY -> 4f * sin(progress * PI * 4.0).toFloat()
             CatExpressiveAction.STRETCH -> -5f * pulse
             CatExpressiveAction.REST -> 2f * pulse
+            CatExpressiveAction.SIT -> 1.5f * pulse
+            CatExpressiveAction.SLEEP -> 7f * pulse
+            CatExpressiveAction.GROOM -> 12f + sin(progress * PI * 6.0).toFloat() * 3f
+            CatExpressiveAction.POUNCE -> -4f * pulse
             CatExpressiveAction.NONE -> 0f
         }
         val actionPaw = when (action) {
             CatExpressiveAction.GREET -> 4f * pulse
             CatExpressiveAction.PLAY -> 17f * sin(progress * PI * 4.0).toFloat()
             CatExpressiveAction.STRETCH -> 10f * pulse
-            CatExpressiveAction.REST -> 0f
-            CatExpressiveAction.NONE -> 0f
+            CatExpressiveAction.GROOM -> -19f + sin(progress * PI * 8.0).toFloat() * 5f
+            CatExpressiveAction.POUNCE -> 12f * pulse
+            else -> 0f
         }
         val actionTail = when (action) {
             CatExpressiveAction.GREET -> 12f * pulse
             CatExpressiveAction.PLAY -> 17f * sin(progress * PI * 6.0).toFloat()
             CatExpressiveAction.STRETCH -> -8f * pulse
-            CatExpressiveAction.REST -> -5f * pulse
-            CatExpressiveAction.NONE -> 0f
+            CatExpressiveAction.REST, CatExpressiveAction.SLEEP -> -5f * pulse
+            CatExpressiveAction.GROOM -> 4f * sin(progress * PI * 6.0).toFloat()
+            CatExpressiveAction.POUNCE -> 15f * pulse
+            else -> 0f
         }
-        val stretchScale = if (action == CatExpressiveAction.STRETCH) 1f + 0.12f * pulse else 1f
-        val restScale = if (action == CatExpressiveAction.REST) 1f - 0.06f * pulse else 1f
+        val bodyScaleY = when (action) {
+            CatExpressiveAction.STRETCH -> 1f + 0.12f * pulse
+            CatExpressiveAction.REST, CatExpressiveAction.SIT -> 1f - 0.06f * pulse
+            CatExpressiveAction.SLEEP -> 1f - 0.11f * pulse
+            CatExpressiveAction.POUNCE -> 1f - 0.18f * pulse
+            else -> 1f
+        }
+        val isSleeping = action == CatExpressiveAction.SLEEP
 
         return CatAnimationFrame(
             bodyOffsetY = -bob + actionOffset,
             bodyScale = 1f + breath * 0.014f + if (motion == CatMotionState.RUN) bounce * 0.012f else 0f,
             bodyRotation = sin(seconds * 1.35).toFloat() * if (motion == CatMotionState.IDLE) 1.0f else 1.8f,
-            tailAngle = sin(seconds * 2.4).toFloat() * 11f +
-                stride * (if (motion == CatMotionState.IDLE) 2f else 5f) + actionTail,
-            earTilt = sin(seconds * 0.8).toFloat() * 1.5f + bounce * if (motion == CatMotionState.IDLE) 0f else 1.2f,
-            blink = blink,
-            headTilt = sin(seconds * 1.1).toFloat() * headAmplitude -
-                stride * (if (motion == CatMotionState.IDLE) 0f else 1.8f) + actionHeadTilt,
+            tailAngle = sin(seconds * 2.4).toFloat() * 11f + stride * (if (motion == CatMotionState.IDLE) 2f else 5f) + actionTail,
+            earTilt = sin(seconds * 0.8).toFloat() * 1.5f + bounce * (if (motion == CatMotionState.IDLE) 0f else 1.2f) + if (isSleeping) 2.5f * pulse else 0f,
+            blink = if (isSleeping) 1f else naturalBlink,
+            headTilt = sin(seconds * 1.1).toFloat() * 2.4f - stride * (if (motion == CatMotionState.IDLE) 0f else 1.8f) + actionHeadTilt,
             pawSwing = stride * pawAmplitude + actionPaw,
-            bodyScaleY = stretchScale * restScale
+            bodyScaleY = bodyScaleY,
+            rearPawSwing = -stride * pawAmplitude * 0.88f
         )
     }
 }

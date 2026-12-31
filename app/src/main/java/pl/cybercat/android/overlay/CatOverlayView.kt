@@ -339,6 +339,23 @@ class CatOverlayView(context: Context) : View(context) {
     }
 
     private fun drawBody(canvas: Canvas, pose: CatAnimationFrame) {
+        // Rear legs are drawn behind the body; their phase is opposite to the front pair.
+        canvas.save()
+        canvas.rotate(pose.rearPawSwing, 43f, 103f)
+        oval(canvas, RectF(34f, 87f, 51f, 111f), ARMOR, STEEL, 1.6f)
+        oval(canvas, RectF(29f, 105f, 55f, 120f), BODY, CYAN, 1.8f)
+        strokeLine(canvas, 36f, 113f, 38f, 117f, STEEL, 1f)
+        strokeLine(canvas, 43f, 114f, 44f, 118f, STEEL, 1f)
+        canvas.restore()
+
+        canvas.save()
+        canvas.rotate(-pose.rearPawSwing, 85f, 103f)
+        oval(canvas, RectF(77f, 87f, 94f, 111f), ARMOR, STEEL, 1.6f)
+        oval(canvas, RectF(73f, 105f, 99f, 120f), BODY, MAGENTA, 1.8f)
+        strokeLine(canvas, 82f, 114f, 83f, 118f, STEEL, 1f)
+        strokeLine(canvas, 89f, 113f, 91f, 117f, STEEL, 1f)
+        canvas.restore()
+
         // Main torso shell and layered shoulder / hip armor.
         oval(canvas, RectF(37f, 68f, 91f, 119f), BODY, STEEL, 2.4f)
         oval(canvas, RectF(31f, 76f, 53f, 103f), ARMOR, CYAN_DARK, 2f)
@@ -353,7 +370,7 @@ class CatOverlayView(context: Context) : View(context) {
         strokeLine(canvas, 64f, 87f, 72f, 81f, CYAN, 2f)
         circle(canvas, 64f, 96f, 2.2f, MAGENTA)
 
-        // Front paws are independent pivots with alternating stride.
+        // Front paws: alternating swing; the hind pair follows the opposite phase.
         canvas.save()
         canvas.rotate(-pose.pawSwing, 50f, 104f)
         oval(canvas, RectF(43f, 91f, 58f, 115f), ARMOR, STEEL, 1.5f)
@@ -421,7 +438,7 @@ class CatOverlayView(context: Context) : View(context) {
     }
 
     private fun drawFace(canvas: Canvas, pose: CatAnimationFrame) {
-        val closed = emotion in setOf(
+        val closed = activeAction == CatExpressiveAction.SLEEP || emotion in setOf(
             CatEmotion.CALM, CatEmotion.SLEEPINESS, CatEmotion.BOREDOM,
             CatEmotion.RELIEF, CatEmotion.TENDERNESS
         )
