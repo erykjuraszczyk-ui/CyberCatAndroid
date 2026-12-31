@@ -22,6 +22,7 @@ class CatMotionEngine(
     private var direction = 1
     private var state = CatMotionState.IDLE
     private var stateUntilMs = 0L
+    private var nextUpperVerticalBand = true
 
     init { require(density > 0f) }
 
@@ -56,7 +57,7 @@ class CatMotionEngine(
         targetX = targetX.coerceIn(safeMinX.toFloat(), safeMaxX.toFloat())
         targetY = targetY.coerceIn(safeMinY.toFloat(), safeMaxY.toFloat())
 
-        if (nowMs >= stateUntilMs) {
+        if (state == CatMotionState.IDLE && nowMs >= stateUntilMs) {
             val choice = random.nextInt(100)
             val safeEnergy = energy.coerceIn(0, 100)
             val safePlayfulness = playfulness.coerceIn(0, 100)
@@ -116,12 +117,27 @@ class CatMotionEngine(
     }
 
     private fun chooseRoamingTarget(minX: Int, maxX: Int, minY: Int, maxY: Int) {
+        val verticalRange = maxY - minY
+        val upperBandMax = minY + verticalRange / 4
+        val lowerBandMin = maxY - verticalRange / 4
+        val bandMinY = when {
+            verticalRange <= 0 -> minY
+            nextUpperVerticalBand -> minY
+            else -> lowerBandMin
+        }
+        val bandMaxY = when {
+            verticalRange <= 0 -> maxY
+            nextUpperVerticalBand -> upperBandMax
+            else -> maxY
+        }
+        if (verticalRange > 0) nextUpperVerticalBand = !nextUpperVerticalBand
+
         var bestX = x
         var bestY = y
         var bestDistance = -1f
         repeat(5) {
             val candidateX = randomCoordinate(minX, maxX)
-            val candidateY = randomCoordinate(minY, maxY)
+            val candidateY = randomCoordinate(bandMinY, bandMaxY)
             val dx = candidateX - x
             val dy = candidateY - y
             val candidateDistance = sqrt(dx * dx + dy * dy)
