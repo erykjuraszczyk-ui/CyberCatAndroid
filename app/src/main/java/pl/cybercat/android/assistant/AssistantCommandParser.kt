@@ -9,6 +9,7 @@ object AssistantCommandParser {
     fun normalize(input: String): String =
         Normalizer.normalize(input.lowercase(Locale.ROOT), Normalizer.Form.NFD)
             .replace(Regex("\\p{Mn}+"), "")
+            .replace("ł", "l")
             .replace(Regex("[^a-z0-9\\s]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
