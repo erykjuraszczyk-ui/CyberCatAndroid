@@ -281,6 +281,7 @@ class CatOverlayView(context: Context) : View(context) {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Float): Float = value * resources.displayMetrics.density
 
 
     private fun loadEmotionBitmap(value: CatEmotion): Bitmap? {
