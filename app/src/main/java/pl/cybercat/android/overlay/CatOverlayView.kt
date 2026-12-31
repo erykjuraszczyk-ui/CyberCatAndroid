@@ -16,10 +16,11 @@ import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.behavior.CatMotionState
 
 /**
- * Compact, transparent overlay surface.
+ * High-detail neon cyber-cat overlay.
  *
- * When emotion PNGs are installed in assets/cybercat/emotions/, the renderer
- * displays them. Until then it draws a lightweight vector-style fallback cat.
+ * The renderer keeps the 32-emotion bitmap hook, but its built-in renderer is
+ * now the primary visual: plated dark shell, heterochromia, neon circuitry and
+ * a segmented tail. All animation is local and frame-time based.
  */
 class CatOverlayView(context: Context) : View(context) {
 
@@ -29,6 +30,7 @@ class CatOverlayView(context: Context) : View(context) {
     }
     private val bitmapCache = mutableMapOf<CatEmotion, Bitmap?>()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    private val animation = CatAnimationEngine()
 
     var emotion: CatEmotion = CatEmotion.CALM
         private set
@@ -60,7 +62,6 @@ class CatOverlayView(context: Context) : View(context) {
     fun setMotion(state: CatMotionState, facing: Int) {
         motionState = state
         direction = if (facing < 0) -1 else 1
-        invalidate()
     }
 
     fun setWindowPosition(x: Int, y: Int) {
@@ -70,38 +71,41 @@ class CatOverlayView(context: Context) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
+        if (width <= 0 || height <= 0) return
 
-        val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
-        val elapsed = SystemClock.uptimeMillis() - emotionTransitionStartedAtMs
+        val now = SystemClock.uptimeMillis()
+        val elapsed = now - emotionTransitionStartedAtMs
         val progress = if (emotionTransitionStartedAtMs == 0L) 1f
             else (elapsed.toFloat() / EMOTION_TRANSITION_MS).coerceIn(0f, 1f)
         val eased = progress * progress * (3f - 2f * progress)
-        val scale = 0.94f + (0.06f * eased)
+        val alpha = (150 + 105 * eased).toInt().coerceIn(0, 255)
+        val pose = animation.frameAt(now, motionState)
 
+        val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
         canvas.save()
-        canvas.scale(scale, scale, width / 2f, height / 2f)
+        canvas.scale(0.94f + 0.06f * eased, 0.94f + 0.06f * eased, width / 2f, height / 2f)
         if (direction < 0) canvas.scale(-1f, 1f, width / 2f, height / 2f)
 
         val bitmap = loadEmotionBitmap(emotion)
         if (bitmap != null) {
-            paint.alpha = (135 + 120 * eased).toInt().coerceIn(0, 255)
+            paint.alpha = alpha
             canvas.drawBitmap(bitmap, null, target, paint)
             paint.alpha = 255
         } else {
-            val layer = canvas.saveLayerAlpha(target, (135 + 120 * eased).toInt().coerceIn(0, 255))
-            drawFallbackCat(canvas)
+            val layer = canvas.saveLayerAlpha(target, alpha)
+            drawCyberCat(canvas, pose)
             canvas.restoreToCount(layer)
         }
         canvas.restore()
+
+        // Keep the 30 FPS service loop alive for smooth breathing and blinking.
+        postInvalidateOnAnimation()
     }
 
     private fun loadEmotionBitmap(value: CatEmotion): Bitmap? {
         if (bitmapCache.containsKey(value)) return bitmapCache[value]
-
         val bitmap = try {
-            context.assets.open(value.assetPath).use { stream ->
-                BitmapFactory.decodeStream(stream)
-            }
+            context.assets.open(value.assetPath).use { BitmapFactory.decodeStream(it) }
         } catch (_: Exception) {
             null
         }
@@ -109,171 +113,191 @@ class CatOverlayView(context: Context) : View(context) {
         return bitmap
     }
 
-    private fun drawFallbackCat(canvas: Canvas) {
-        if (width <= 0 || height <= 0) return
-
-        val now = SystemClock.uptimeMillis()
-        val livelyEmotion = emotion in setOf(
-            CatEmotion.JOY,
-            CatEmotion.EXCITEMENT,
-            CatEmotion.AMUSEMENT,
-            CatEmotion.MISCHIEF,
-            CatEmotion.CURIOSITY,
-            CatEmotion.ANTICIPATION
-        )
-        val bob = if (motionState == CatMotionState.IDLE && !livelyEmotion) {
-            0f
-        } else {
-            kotlin.math.sin(now / 115.0).toFloat() * if (livelyEmotion) 3.2f else 2.2f
-        }
-
+    private fun drawCyberCat(canvas: Canvas, pose: CatAnimationFrame) {
         canvas.save()
         canvas.scale(width / 128f, height / 128f)
-        if (direction < 0) canvas.scale(-1f, 1f, 64f, 64f)
-        canvas.translate(0f, bob)
+        canvas.translate(0f, pose.bodyOffsetY)
+        canvas.rotate(pose.bodyRotation, 64f, 76f)
+        canvas.scale(pose.bodyScale, pose.bodyScale, 64f, 76f)
 
-        // Segmented tail, drawn behind the body.
-        val tail = Path().apply {
-            moveTo(83f, 91f)
-            cubicTo(111f, 105f, 116f, 76f, 98f, 69f)
-            cubicTo(91f, 65f, 94f, 56f, 101f, 57f)
-        }
-        stroke(canvas, tail, Color.rgb(24, 31, 48), 11f)
-        stroke(canvas, tail, CYAN, 3f)
-        circle(canvas, 101f, 57f, 3.2f, MAGENTA)
-
-        // Body and paws.
-        oval(canvas, RectF(39f, 76f, 89f, 119f), DARK, CYAN, 2.2f)
-        oval(canvas, RectF(37f, 101f, 61f, 119f), DARK, CYAN, 1.5f)
-        oval(canvas, RectF(67f, 101f, 91f, 119f), DARK, MAGENTA, 1.5f)
-
-        // Ears.
-        val leftEar = Path().apply {
-            moveTo(34f, 43f)
-            lineTo(38f, 7f)
-            lineTo(61f, 31f)
-            close()
-        }
-        val rightEar = Path().apply {
-            moveTo(67f, 31f)
-            lineTo(92f, 7f)
-            lineTo(96f, 44f)
-            close()
-        }
-        fillPath(canvas, leftEar, DARK, CYAN, 2.5f)
-        fillPath(canvas, rightEar, DARK, MAGENTA, 2.5f)
-
-        val leftInner = Path().apply {
-            moveTo(41f, 31f)
-            lineTo(41f, 17f)
-            lineTo(53f, 31f)
-            close()
-        }
-        val rightInner = Path().apply {
-            moveTo(77f, 31f)
-            lineTo(89f, 17f)
-            lineTo(90f, 31f)
-            close()
-        }
-        fillPath(canvas, leftInner, Color.rgb(0, 112, 145), CYAN, 1f)
-        fillPath(canvas, rightInner, Color.rgb(119, 22, 111), MAGENTA, 1f)
-
-        // Head shell.
-        oval(canvas, RectF(29f, 25f, 99f, 91f), DARK, Color.rgb(76, 91, 116), 2.2f)
-        strokeLine(canvas, 64f, 28f, 64f, 40f, CYAN, 1.4f)
-
-        drawEyes(canvas, now)
-        drawMouth(canvas)
-
-        // Small cyber cheek marks.
-        strokeLine(canvas, 33f, 68f, 40f, 65f, CYAN, 1.6f)
-        strokeLine(canvas, 88f, 65f, 95f, 68f, MAGENTA, 1.6f)
-
+        drawTail(canvas, pose.tailAngle)
+        drawBody(canvas)
+        drawHead(canvas, pose)
+        drawFace(canvas, pose)
+        drawCircuitDetails(canvas)
         canvas.restore()
     }
 
-    private fun drawEyes(canvas: Canvas, now: Long) {
-        val closedByEmotion = emotion in setOf(
-            CatEmotion.CALM,
-            CatEmotion.SLEEPINESS,
-            CatEmotion.BOREDOM,
-            CatEmotion.RELIEF,
-            CatEmotion.TENDERNESS
-        )
-        val angry = emotion in setOf(
-            CatEmotion.ANGER,
-            CatEmotion.IRRITATION,
-            CatEmotion.FRUSTRATION,
-            CatEmotion.IMPATIENCE
-        )
-        val surprised = emotion in setOf(
-            CatEmotion.SURPRISE,
-            CatEmotion.FEAR,
-            CatEmotion.AMAZEMENT
-        )
-        val blinking = now % 3900L in 0L..115L
-
-        if (closedByEmotion || blinking) {
-            val left = Path().apply {
-                moveTo(43f, 57f)
-                quadTo(51f, 64f, 59f, 56f)
-            }
-            val right = Path().apply {
-                moveTo(69f, 56f)
-                quadTo(77f, 64f, 85f, 57f)
-            }
-            stroke(canvas, left, CYAN, 3f)
-            stroke(canvas, right, MAGENTA, 3f)
-            return
+    private fun drawTail(canvas: Canvas, angle: Float) {
+        canvas.save()
+        canvas.rotate(angle, 83f, 91f)
+        val tail = Path().apply {
+            moveTo(82f, 91f)
+            cubicTo(106f, 106f, 119f, 82f, 104f, 69f)
+            cubicTo(96f, 62f, 96f, 54f, 104f, 51f)
         }
+        stroke(canvas, tail, Color.rgb(7, 10, 20), 12f)
+        stroke(canvas, tail, STEEL, 8f)
+        stroke(canvas, tail, CYAN, 2.5f)
+        // Segmented armor rings along the curved tail.
+        for (i in 0..3) {
+            val x = 91f + i * 4.1f
+            val y = 94f - i * 10.1f
+            canvas.save()
+            canvas.rotate(-28f + i * 10f, x, y)
+            strokeLine(canvas, x - 3f, y, x + 3f, y, if (i % 2 == 0) MAGENTA else CYAN, 3f)
+            canvas.restore()
+        }
+        circle(canvas, 104f, 51f, 4f, MAGENTA)
+        circle(canvas, 103f, 50f, 1.5f, Color.WHITE)
+        canvas.restore()
+    }
 
-        val eyeHeight = if (angry) 9f else if (surprised) 17f else 14f
-        val leftEye = RectF(42f, 49f, 60f, 49f + eyeHeight)
-        val rightEye = RectF(68f, 49f, 86f, 49f + eyeHeight)
+    private fun drawBody(canvas: Canvas) {
+        // Main torso shell and layered shoulder / hip armor.
+        oval(canvas, RectF(37f, 68f, 91f, 119f), BODY, STEEL, 2.4f)
+        oval(canvas, RectF(31f, 76f, 53f, 103f), ARMOR, CYAN_DARK, 2f)
+        oval(canvas, RectF(75f, 76f, 97f, 103f), ARMOR, MAGENTA_DARK, 2f)
+        oval(canvas, RectF(35f, 99f, 62f, 120f), BODY, CYAN, 1.8f)
+        oval(canvas, RectF(66f, 99f, 93f, 120f), BODY, MAGENTA, 1.8f)
 
-        fillOval(canvas, leftEye, CYAN)
-        fillOval(canvas, rightEye, MAGENTA)
-        circle(canvas, 52f, 56f, if (surprised) 4f else 3.3f, Color.rgb(10, 16, 29))
-        circle(canvas, 78f, 56f, if (surprised) 4f else 3.3f, Color.rgb(10, 16, 29))
-        circle(canvas, 53f, 53f, 1.8f, Color.WHITE)
-        circle(canvas, 79f, 53f, 1.8f, Color.WHITE)
+        val chest = Path().apply {
+            moveTo(49f, 72f); lineTo(64f, 88f); lineTo(79f, 72f)
+            lineTo(72f, 91f); lineTo(56f, 91f); close()
+        }
+        fillPath(canvas, chest, Color.rgb(8, 24, 40), CYAN, 1.5f)
+        strokeLine(canvas, 56f, 81f, 64f, 87f, CYAN, 2f)
+        strokeLine(canvas, 64f, 87f, 72f, 81f, CYAN, 2f)
+        circle(canvas, 64f, 96f, 2.2f, MAGENTA)
 
-        if (angry) {
-            strokeLine(canvas, 42f, 47f, 59f, 51f, MAGENTA, 2.8f)
-            strokeLine(canvas, 69f, 51f, 86f, 47f, CYAN, 2.8f)
+        // Front legs and articulated paws.
+        oval(canvas, RectF(43f, 91f, 58f, 115f), ARMOR, STEEL, 1.5f)
+        oval(canvas, RectF(69f, 91f, 84f, 115f), ARMOR, STEEL, 1.5f)
+        oval(canvas, RectF(36f, 108f, 62f, 122f), BODY, CYAN, 1.8f)
+        oval(canvas, RectF(66f, 108f, 92f, 122f), BODY, MAGENTA, 1.8f)
+        for (x in listOf(43f, 50f, 57f, 73f, 80f, 87f)) {
+            strokeLine(canvas, x, 114f, x + 1f, 118f, Color.rgb(137, 158, 183), 1f)
         }
     }
 
-    private fun drawMouth(canvas: Canvas) {
-        val path = Path().apply {
+    private fun drawHead(canvas: Canvas, pose: CatAnimationFrame) {
+        // Ears with inner neon panels.
+        val leftEar = Path().apply {
+            moveTo(29f, 43f); lineTo(34f, 5f); lineTo(61f, 31f); close()
+        }
+        val rightEar = Path().apply {
+            moveTo(67f, 31f); lineTo(94f, 5f); lineTo(99f, 43f); close()
+        }
+        canvas.save()
+        canvas.rotate(pose.earTilt, 38f, 31f)
+        fillPath(canvas, leftEar, ARMOR, CYAN, 2.5f)
+        val innerLeft = Path().apply {
+            moveTo(39f, 29f); lineTo(38f, 15f); lineTo(53f, 30f); close()
+        }
+        fillPath(canvas, innerLeft, CYAN_DARK, CYAN, 1f)
+        canvas.restore()
+        canvas.save()
+        canvas.rotate(-pose.earTilt, 90f, 31f)
+        fillPath(canvas, rightEar, ARMOR, MAGENTA, 2.5f)
+        val innerRight = Path().apply {
+            moveTo(76f, 30f); lineTo(91f, 15f); lineTo(90f, 29f); close()
+        }
+        fillPath(canvas, innerRight, MAGENTA_DARK, MAGENTA, 1f)
+        canvas.restore()
+
+        // Head silhouette, cheek plates and crown armor.
+        oval(canvas, RectF(25f, 24f, 103f, 91f), BODY, STEEL, 2.5f)
+        oval(canvas, RectF(28f, 57f, 43f, 77f), ARMOR, CYAN_DARK, 1.2f)
+        oval(canvas, RectF(85f, 57f, 100f, 77f), ARMOR, MAGENTA_DARK, 1.2f)
+
+        val crown = Path().apply {
+            moveTo(38f, 37f); quadTo(48f, 20f, 64f, 29f)
+            quadTo(81f, 20f, 91f, 37f)
+            lineTo(82f, 42f); quadTo(64f, 34f, 47f, 42f); close()
+        }
+        fillPath(canvas, crown, ARMOR, Color.rgb(82, 101, 129), 1.2f)
+        strokeLine(canvas, 64f, 29f, 64f, 39f, CYAN, 1.8f)
+
+        // Side-mounted circular cybernetic ear modules.
+        circle(canvas, 29f, 59f, 7f, BODY)
+        circle(canvas, 29f, 59f, 5f, CYAN_DARK)
+        circle(canvas, 29f, 59f, 2.2f, CYAN)
+        circle(canvas, 99f, 59f, 7f, BODY)
+        circle(canvas, 99f, 59f, 5f, MAGENTA_DARK)
+        circle(canvas, 99f, 59f, 2.2f, MAGENTA)
+    }
+
+    private fun drawFace(canvas: Canvas, pose: CatAnimationFrame) {
+        val closed = emotion in setOf(
+            CatEmotion.CALM, CatEmotion.SLEEPINESS, CatEmotion.BOREDOM,
+            CatEmotion.RELIEF, CatEmotion.TENDERNESS
+        )
+        val angry = emotion in setOf(
+            CatEmotion.ANGER, CatEmotion.IRRITATION,
+            CatEmotion.FRUSTRATION, CatEmotion.IMPATIENCE
+        )
+        val surprised = emotion in setOf(CatEmotion.SURPRISE, CatEmotion.FEAR, CatEmotion.AMAZEMENT)
+        val blink = if (closed) 1f else pose.blink
+        if (blink > 0.82f) {
+            val left = Path().apply { moveTo(41f, 57f); quadTo(51f, 65f, 60f, 56f) }
+            val right = Path().apply { moveTo(68f, 56f); quadTo(77f, 65f, 87f, 57f) }
+            stroke(canvas, left, AMBER, 3f)
+            stroke(canvas, right, PINK_EYE, 3f)
+        } else {
+            val eyeH = (if (surprised) 18f else if (angry) 10f else 15f) * (1f - blink * 0.88f)
+            oval(canvas, RectF(40f, 48f, 61f, 48f + eyeH), Color.rgb(10, 13, 24), CYAN_DARK, 1.2f)
+            oval(canvas, RectF(67f, 48f, 88f, 48f + eyeH), Color.rgb(10, 13, 24), MAGENTA_DARK, 1.2f)
+            circle(canvas, 51f, 55f, 7f * (1f - blink * 0.7f), AMBER)
+            circle(canvas, 77f, 55f, 7f * (1f - blink * 0.7f), PINK_EYE)
+            circle(canvas, 52f, 55f, 3f, Color.rgb(7, 11, 20))
+            circle(canvas, 78f, 55f, 3f, Color.rgb(7, 11, 20))
+            circle(canvas, 54f, 52f, 1.8f, Color.WHITE)
+            circle(canvas, 80f, 52f, 1.8f, Color.WHITE)
+            if (angry) {
+                strokeLine(canvas, 40f, 46f, 60f, 50f, MAGENTA, 2.8f)
+                strokeLine(canvas, 68f, 50f, 88f, 46f, CYAN, 2.8f)
+            }
+        }
+
+        // Nose, muzzle and emotion-shaped mouth.
+        circle(canvas, 64f, 69f, 2.2f, MAGENTA)
+        val mouth = Path().apply {
             when (emotion) {
                 CatEmotion.ANGER, CatEmotion.IRRITATION, CatEmotion.FRUSTRATION -> {
-                    moveTo(57f, 76f)
-                    lineTo(64f, 72f)
-                    lineTo(71f, 76f)
+                    moveTo(56f, 78f); lineTo(64f, 73f); lineTo(72f, 78f)
                 }
                 CatEmotion.SADNESS, CatEmotion.LONGING, CatEmotion.FEAR -> {
-                    moveTo(56f, 78f)
-                    quadTo(64f, 69f, 72f, 78f)
+                    moveTo(56f, 80f); quadTo(64f, 70f, 72f, 80f)
                 }
                 CatEmotion.SURPRISE, CatEmotion.AMAZEMENT -> {
-                    moveTo(60f, 73f)
-                    quadTo(64f, 84f, 68f, 73f)
+                    moveTo(60f, 75f); quadTo(64f, 85f, 68f, 75f)
                 }
                 else -> {
-                    moveTo(56f, 73f)
-                    quadTo(64f, 81f, 72f, 73f)
+                    moveTo(56f, 74f); quadTo(64f, 83f, 72f, 74f)
                 }
             }
         }
-        stroke(canvas, path, Color.WHITE, 2f)
-        val nose = Path().apply {
-            moveTo(61f, 68f)
-            lineTo(67f, 68f)
-            lineTo(64f, 72f)
-            close()
-        }
-        fillPath(canvas, nose, MAGENTA, MAGENTA, 0f)
+        stroke(canvas, mouth, Color.WHITE, 2f)
+        strokeLine(canvas, 35f, 70f, 43f, 68f, CYAN, 1.4f)
+        strokeLine(canvas, 85f, 68f, 93f, 70f, MAGENTA, 1.4f)
+        // Fine whiskers.
+        strokeLine(canvas, 30f, 72f, 15f, 69f, STEEL, 0.9f)
+        strokeLine(canvas, 31f, 76f, 16f, 78f, STEEL, 0.9f)
+        strokeLine(canvas, 98f, 72f, 113f, 69f, STEEL, 0.9f)
+        strokeLine(canvas, 97f, 76f, 112f, 78f, STEEL, 0.9f)
+    }
+
+    private fun drawCircuitDetails(canvas: Canvas) {
+        // Glowing seams and small armor rivets.
+        strokeLine(canvas, 39f, 84f, 48f, 91f, CYAN, 1.4f)
+        strokeLine(canvas, 89f, 84f, 80f, 91f, MAGENTA, 1.4f)
+        strokeLine(canvas, 44f, 94f, 48f, 105f, CYAN, 1.6f)
+        strokeLine(canvas, 84f, 94f, 80f, 105f, MAGENTA, 1.6f)
+        circle(canvas, 37f, 84f, 1.5f, CYAN)
+        circle(canvas, 91f, 84f, 1.5f, MAGENTA)
+        strokeLine(canvas, 47f, 32f, 53f, 29f, CYAN, 1.5f)
+        strokeLine(canvas, 75f, 29f, 81f, 32f, MAGENTA, 1.5f)
+        circle(canvas, 64f, 24f, 2.1f, Color.rgb(154, 177, 205))
     }
 
     private fun oval(canvas: Canvas, rect: RectF, fill: Int, edge: Int, strokeWidth: Float) {
@@ -286,12 +310,6 @@ class CatOverlayView(context: Context) : View(context) {
             paint.color = edge
             canvas.drawOval(rect, paint)
         }
-    }
-
-    private fun fillOval(canvas: Canvas, rect: RectF, color: Int) {
-        paint.style = Paint.Style.FILL
-        paint.color = color
-        canvas.drawOval(rect, paint)
     }
 
     private fun circle(canvas: Canvas, x: Float, y: Float, radius: Float, color: Int) {
@@ -307,28 +325,14 @@ class CatOverlayView(context: Context) : View(context) {
         canvas.drawPath(path, paint)
     }
 
-    private fun strokeLine(
-        canvas: Canvas,
-        x1: Float,
-        y1: Float,
-        x2: Float,
-        y2: Float,
-        color: Int,
-        width: Float
-    ) {
+    private fun strokeLine(canvas: Canvas, x1: Float, y1: Float, x2: Float, y2: Float, color: Int, width: Float) {
         paint.style = Paint.Style.STROKE
         paint.color = color
         paint.strokeWidth = width
         canvas.drawLine(x1, y1, x2, y2, paint)
     }
 
-    private fun fillPath(
-        canvas: Canvas,
-        path: Path,
-        fill: Int,
-        edge: Int,
-        strokeWidth: Float
-    ) {
+    private fun fillPath(canvas: Canvas, path: Path, fill: Int, edge: Int, strokeWidth: Float) {
         paint.style = Paint.Style.FILL
         paint.color = fill
         canvas.drawPath(path, paint)
@@ -343,53 +347,35 @@ class CatOverlayView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downRawX = event.rawX
-                downRawY = event.rawY
-                downWindowX = windowX
-                downWindowY = windowY
+                downRawX = event.rawX; downRawY = event.rawY
+                downWindowX = windowX; downWindowY = windowY
                 dragging = false
                 return true
             }
-
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
-                if (!dragging && (kotlin.math.abs(dx) > touchSlop ||
-                            kotlin.math.abs(dy) > touchSlop)
-                ) {
-                    dragging = true
-                }
-                if (dragging) {
-                    onUserDrag?.invoke(
-                        downWindowX + dx.toInt(),
-                        downWindowY + dy.toInt(),
-                        true
-                    )
-                }
+                if (!dragging && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) dragging = true
+                if (dragging) onUserDrag?.invoke(downWindowX + dx.toInt(), downWindowY + dy.toInt(), true)
                 return true
             }
-
             MotionEvent.ACTION_UP -> {
                 if (dragging) {
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
-                    onUserDrag?.invoke(
-                        downWindowX + dx.toInt(),
-                        downWindowY + dy.toInt(),
-                        false
-                    )
+                    onUserDrag?.invoke(downWindowX + dx.toInt(), downWindowY + dy.toInt(), false)
                 } else {
                     performClick()
                     onTap?.invoke()
                 }
+                dragging = false
                 return true
             }
-
             MotionEvent.ACTION_CANCEL -> {
                 if (dragging) onUserDrag?.invoke(windowX, windowY, false)
                 dragging = false
                 return true
-            }
+        }
         }
         return true
     }
@@ -400,9 +386,15 @@ class CatOverlayView(context: Context) : View(context) {
     }
 
     companion object {
-        private const val EMOTION_TRANSITION_MS = 220f
+        private const val EMOTION_TRANSITION_MS = 260f
         private const val CYAN = 0xFF00E5FF.toInt()
+        private const val CYAN_DARK = 0xFF07516B.toInt()
         private const val MAGENTA = 0xFFFF36C9.toInt()
-        private const val DARK = 0xFF171C2A.toInt()
+        private const val MAGENTA_DARK = 0xFF6D1B68.toInt()
+        private const val AMBER = 0xFFFFA52E.toInt()
+        private const val PINK_EYE = 0xFFFF4AD8.toInt()
+        private const val BODY = 0xFF151B2A.toInt()
+        private const val ARMOR = 0xFF222B3D.toInt()
+        private const val STEEL = 0xFF8193AA.toInt()
     }
 }

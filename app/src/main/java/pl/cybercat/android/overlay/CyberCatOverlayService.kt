@@ -252,9 +252,9 @@ class CyberCatOverlayService : Service() {
         screenWidth = metrics.widthPixels
         screenHeight = metrics.heightPixels
 
-        val size = dp(112)
+        val size = dp(156)
         val initialX = (screenWidth * 0.56f).toInt().coerceIn(0, max(0, screenWidth - size))
-        val initialY = (screenHeight - size - dp(150)).coerceAtLeast(dp(30))
+        val initialY = (screenHeight - size - dp(160)).coerceAtLeast(dp(30))
 
         val view = CatOverlayView(this).apply {
             windowX = initialX
