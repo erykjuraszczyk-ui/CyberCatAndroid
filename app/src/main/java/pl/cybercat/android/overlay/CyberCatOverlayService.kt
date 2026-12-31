@@ -5,12 +5,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
@@ -41,6 +45,27 @@ class CyberCatOverlayService : Service() {
     private var lastFrameAt = 0L
     private var emotionIndex = -1
     private var lastDisplayedEmotion: CatEmotion? = null
+    private var screenActive = true
+    private var screenReceiverRegistered = false
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenActive = false
+                    handler.removeCallbacks(frameLoop)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    screenActive = true
+                    if (overlayView != null) {
+                        lastFrameAt = 0L
+                        handler.removeCallbacks(frameLoop)
+                        handler.post(frameLoop)
+                    }
+                }
+            }
+        }
+    }
 
     private val frameLoop = object : Runnable {
         override fun run() {
@@ -74,7 +99,7 @@ class CyberCatOverlayService : Service() {
                 view.setEmotion(activeEmotion)
             }
             view.invalidate()
-            handler.postDelayed(this, FRAME_DELAY_MS)
+            if (screenActive) handler.postDelayed(this, FRAME_DELAY_MS)
         }
     }
 
@@ -82,6 +107,22 @@ class CyberCatOverlayService : Service() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
+        screenActive = (getSystemService(POWER_SERVICE) as PowerManager).isInteractive
+        registerScreenReceiver()
+    }
+
+    private fun registerScreenReceiver() {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(screenReceiver, filter)
+        }
+        screenReceiverRegistered = true
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -178,7 +219,7 @@ class CyberCatOverlayService : Service() {
 
         lastFrameAt = 0L
         handler.removeCallbacks(frameLoop)
-        handler.post(frameLoop)
+        if (screenActive) handler.post(frameLoop)
     }
 
     private fun moveByUser(x: Int, y: Int, dragging: Boolean) {
@@ -243,6 +284,14 @@ class CyberCatOverlayService : Service() {
 
     override fun onDestroy() {
         stopOverlay()
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenReceiver)
+            } catch (_: IllegalArgumentException) {
+                // Already unregistered.
+            }
+            screenReceiverRegistered = false
+        }
         super.onDestroy()
     }
 
