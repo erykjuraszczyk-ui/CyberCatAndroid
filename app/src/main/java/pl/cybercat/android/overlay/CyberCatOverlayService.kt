@@ -146,6 +146,16 @@ class CyberCatOverlayService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent?.action == ACTION_REFRESH_PET) {
+            if (overlayView != null) {
+                applyPetMood()
+                return START_STICKY
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         if (overlayView == null) {
             try {
                 createOverlay()
@@ -247,6 +257,21 @@ class CyberCatOverlayService : Service() {
     }
 
 
+
+    private fun applyPetMood() {
+        val state = petStore.getState()
+        val mood = when {
+            state.energy <= 25 -> CatEmotion.SLEEPINESS
+            state.satiety <= 25 -> CatEmotion.CURIOSITY
+            state.happiness <= 25 -> CatEmotion.SADNESS
+            state.curiosity <= 25 -> CatEmotion.BOREDOM
+            else -> CatEmotion.GRATITUDE
+        }
+        emotionEngine.request(mood, EmotionSource.PET_INTERACTION)
+        overlayView?.setEmotion(mood)
+        lastDisplayedEmotion = mood
+    }
+
     private fun handlePetTap() {
         // A tap on the visible cat is a petting interaction, not a random mood change.
         petStore.perform(PetAction.PET)
@@ -314,6 +339,7 @@ class CyberCatOverlayService : Service() {
         const val ACTION_SHOW = "pl.cybercat.android.action.SHOW"
         const val ACTION_NEXT_EMOTION = "pl.cybercat.android.action.NEXT_EMOTION"
         const val ACTION_STOP = "pl.cybercat.android.action.STOP"
+        const val ACTION_REFRESH_PET = "pl.cybercat.android.action.REFRESH_PET"
 
         private const val CHANNEL_ID = "cyber_cat_overlay"
         private const val NOTIFICATION_ID = 7301
