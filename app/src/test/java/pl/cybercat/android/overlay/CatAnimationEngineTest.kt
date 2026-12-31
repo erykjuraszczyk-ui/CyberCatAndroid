@@ -70,6 +70,7 @@ class CatAnimationEngineTest {
         val engine = CatAnimationEngine()
         val neutral = engine.frameAt(1_000L, CatMotionState.IDLE)
         val pounce = engine.frameAt(1_000L, CatMotionState.IDLE, CatExpressiveAction.POUNCE, 0.5f)
+        val nuzzle = engine.frameAt(1_000L, CatMotionState.IDLE, CatExpressiveAction.NUZZLE, 0.5f)
         assertTrue(pounce.bodyScaleY < neutral.bodyScaleY)
         assertTrue(pounce.bodyOffsetY < neutral.bodyOffsetY)
         assertTrue(nuzzle.headTilt > neutral.headTilt)
