@@ -12,8 +12,8 @@ android {
         minSdk = 26
         // First device target: REDMAGIC 7 running Android 13 (API 33).
         targetSdk = 33
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         testInstrumentationRunner = "android.test.InstrumentationTestRunner"
     }
 
