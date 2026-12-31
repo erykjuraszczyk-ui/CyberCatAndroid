@@ -190,6 +190,15 @@ class CyberCatOverlayService : Service() {
             return START_NOT_STICKY
         }
 
+        if (intent?.action == ACTION_RELOAD_SPRITES) {
+            overlayView?.reloadSpritePack()
+            if (overlayView == null) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+            return START_NOT_STICKY
+        }
+
         if (overlayView == null) {
             try {
                 createOverlay()
@@ -455,6 +464,7 @@ class CyberCatOverlayService : Service() {
         const val ACTION_STOP = "pl.cybercat.android.action.STOP"
         const val ACTION_REFRESH_PET = "pl.cybercat.android.action.REFRESH_PET"
         const val ACTION_SET_EMOTION = "pl.cybercat.android.action.SET_EMOTION"
+        const val ACTION_RELOAD_SPRITES = "pl.cybercat.android.action.RELOAD_SPRITES"
         const val EXTRA_EMOTION = "emotion_name"
         const val EXTRA_DURATION_MS = "emotion_duration_ms"
 

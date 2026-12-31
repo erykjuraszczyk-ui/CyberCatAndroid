@@ -45,6 +45,7 @@ import pl.cybercat.android.backup.PetBackupSnapshot
 import pl.cybercat.android.behavior.CatAutonomySettingsStore
 import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.overlay.CyberCatOverlayService
+import pl.cybercat.android.overlay.CatSpritePackStore
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetStateStore
 import pl.cybercat.android.pet.PetStatusFormatter
@@ -60,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var conversationView: TextView
     private lateinit var conversationScroll: ScrollView
     private lateinit var assistantInput: EditText
+    private lateinit var spritePackStatusView: TextView
 
     private val petStore by lazy { PetStateStore(applicationContext) }
     private val personalityStore by lazy { PersonalityMemoryStore(applicationContext) }
@@ -229,6 +231,24 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(8))
         }
         root.addView(autonomyHint, matchWrap())
+
+        addSpace(root, 18)
+        addSectionTitle(root, "WYGLĄD CYBER KOTKA")
+        spritePackStatusView = TextView(this).apply {
+            text = spritePackStatusText()
+            textSize = 12f
+            setTextColor(Color.rgb(160, 205, 225))
+            setPadding(0, 0, 0, dp(8))
+        }
+        root.addView(spritePackStatusView, matchWrap())
+        addButton(root, "Importuj paczkę grafik Cyber Kotka (ZIP)") { importSpritePack() }
+        val spritePackHint = TextView(this).apply {
+            text = "Po imporcie Kotek użyje grafik emocji i będzie płynnie przechodził między nimi. Paczka jest zapisywana wyłącznie w danych aplikacji."
+            textSize = 12f
+            setTextColor(Color.rgb(160, 180, 200))
+            setPadding(0, 0, 0, dp(8))
+        }
+        root.addView(spritePackHint, matchWrap())
 
         addSpace(root, 18)
         addSectionTitle(root, "ROZMOWA Z CYBER KOTKIEM")
@@ -579,6 +599,50 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun spritePackStatusText(): String =
+        if (CatSpritePackStore(applicationContext).isInstalled()) {
+            "GRAFIKI: paczka 16 przezroczystych grafik jest zainstalowana."
+        } else {
+            "GRAFIKI: aktywny renderer wektorowy. Możesz dołączyć paczkę PNG."
+        }
+
+    private fun importSpritePack() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf("application/x-zip-compressed", "application/octet-stream")
+            )
+        }
+        try {
+            startActivityForResult(intent, REQUEST_SPRITE_PACK_IMPORT)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Nie udało się otworzyć wyboru paczki grafik.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun handleSpritePackImport(uri: Uri) {
+        val installed = runCatching {
+            contentResolver.openInputStream(uri)?.use { input ->
+                CatSpritePackStore(applicationContext).install(input)
+            } ?: throw IllegalStateException("Nie można odczytać wybranego pliku.")
+        }
+        installed.onSuccess {
+            if (::spritePackStatusView.isInitialized) {
+                spritePackStatusView.text = spritePackStatusText()
+            }
+            Toast.makeText(this, "Paczka 16 grafik Cyber Kotka została zainstalowana.", Toast.LENGTH_LONG).show()
+            sendServiceAction(CyberCatOverlayService.ACTION_RELOAD_SPRITES)
+        }.onFailure { error ->
+            Toast.makeText(
+                this,
+                "Import grafik nie powiódł się: ${error.message ?: "nieprawidłowa paczka"}.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun importPetBackup() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -662,6 +726,7 @@ class MainActivity : Activity() {
                 }
             }
             REQUEST_BACKUP_IMPORT -> data.data?.let(::handleBackupImport)
+            REQUEST_SPRITE_PACK_IMPORT -> data.data?.let(::handleSpritePackImport)
             REQUEST_VOICE -> {
                 val recognized = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
                 if (!recognized.isNullOrBlank()) handleAssistantMessage(recognized)
@@ -865,5 +930,6 @@ class MainActivity : Activity() {
         private const val REQUEST_VOICE = 3003
         private const val REQUEST_BACKUP_EXPORT = 3004
         private const val REQUEST_BACKUP_IMPORT = 3005
+        private const val REQUEST_SPRITE_PACK_IMPORT = 3006
     }
 }

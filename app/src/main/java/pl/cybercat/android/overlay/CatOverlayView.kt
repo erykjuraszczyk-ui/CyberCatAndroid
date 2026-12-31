@@ -31,6 +31,9 @@ class CatOverlayView(context: Context) : View(context) {
     private val bitmapCache = mutableMapOf<CatEmotion, Bitmap?>()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val animation = CatAnimationEngine()
+    private val spritePackStore = CatSpritePackStore(context)
+    private val spriteCache = mutableMapOf<Int, Bitmap?>()
+    private var previousSpriteIndex = CatSpriteCatalog.spriteIndex(CatEmotion.CALM)
 
     var emotion: CatEmotion = CatEmotion.CALM
         private set
@@ -53,6 +56,7 @@ class CatOverlayView(context: Context) : View(context) {
 
     fun setEmotion(value: CatEmotion) {
         if (emotion != value) {
+            previousSpriteIndex = CatSpriteCatalog.spriteIndex(emotion)
             emotion = value
             emotionTransitionStartedAtMs = SystemClock.uptimeMillis()
             invalidate()
@@ -67,6 +71,38 @@ class CatOverlayView(context: Context) : View(context) {
     fun setWindowPosition(x: Int, y: Int) {
         windowX = x
         windowY = y
+    }
+
+    /** Clears cached images after a new local sprite pack is imported. */
+    fun reloadSpritePack() {
+        spriteCache.values.filterNotNull().forEach { bitmap ->
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        spriteCache.clear()
+        previousSpriteIndex = CatSpriteCatalog.spriteIndex(emotion)
+        invalidate()
+    }
+
+    private fun loadSpriteBitmap(index: Int): Bitmap? {
+        if (spriteCache.containsKey(index)) return spriteCache[index]
+        val bitmap = spritePackStore.spriteFile(index)?.let { file ->
+            BitmapFactory.decodeFile(file.absolutePath)
+        }
+        spriteCache[index] = bitmap
+        return bitmap
+    }
+
+    private fun drawSprite(canvas: Canvas, bitmap: Bitmap, pose: CatAnimationFrame, alpha: Int) {
+        val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.save()
+        canvas.translate(0f, pose.bodyOffsetY * (height / 128f))
+        canvas.rotate(pose.bodyRotation, width / 2f, height * 0.62f)
+        canvas.scale(pose.bodyScale, pose.bodyScale, width / 2f, height * 0.62f)
+        if (direction < 0) canvas.scale(-1f, 1f, width / 2f, height / 2f)
+        paint.alpha = alpha.coerceIn(0, 255)
+        canvas.drawBitmap(bitmap, null, target, paint)
+        paint.alpha = 255
+        canvas.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -86,15 +122,29 @@ class CatOverlayView(context: Context) : View(context) {
         canvas.scale(0.94f + 0.06f * eased, 0.94f + 0.06f * eased, width / 2f, height / 2f)
         if (direction < 0) canvas.scale(-1f, 1f, width / 2f, height / 2f)
 
-        val bitmap = loadEmotionBitmap(emotion)
-        if (bitmap != null) {
-            paint.alpha = alpha
-            canvas.drawBitmap(bitmap, null, target, paint)
-            paint.alpha = 255
+        val spriteIndex = CatSpriteCatalog.spriteIndex(emotion)
+        val sprite = loadSpriteBitmap(spriteIndex)
+        if (sprite != null) {
+            val hasPrevious = previousSpriteIndex != spriteIndex && progress < 1f
+            if (hasPrevious) {
+                loadSpriteBitmap(previousSpriteIndex)?.let { previous ->
+                    drawSprite(canvas, previous, pose, (255f * (1f - eased)).toInt())
+                }
+                drawSprite(canvas, sprite, pose, (255f * eased).toInt())
+            } else {
+                drawSprite(canvas, sprite, pose, alpha)
+            }
         } else {
-            val layer = canvas.saveLayerAlpha(target, alpha)
-            drawCyberCat(canvas, pose)
-            canvas.restoreToCount(layer)
+            val bitmap = loadEmotionBitmap(emotion)
+            if (bitmap != null) {
+                paint.alpha = alpha
+                canvas.drawBitmap(bitmap, null, target, paint)
+                paint.alpha = 255
+            } else {
+                val layer = canvas.saveLayerAlpha(target, alpha)
+                drawCyberCat(canvas, pose)
+                canvas.restoreToCount(layer)
+            }
         }
         canvas.restore()
 
