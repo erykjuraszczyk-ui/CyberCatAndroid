@@ -259,6 +259,13 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(8))
         }
         root.addView(roamingHint, matchWrap())
+        val gestureHint = TextView(this).apply {
+            text = "GESTY: dotknij — pogłaskaj • dwa szybkie dotknięcia — zabawa • przytrzymaj — czuła reakcja • przeciągnij i puść szybkim ruchem — Kotek pobiegnie dalej w tym kierunku."
+            textSize = 12f
+            setTextColor(Color.rgb(160, 205, 225))
+            setPadding(0, 0, 0, dp(8))
+        }
+        root.addView(gestureHint, matchWrap())
 
         addSpace(root, 18)
         addSectionTitle(root, "WYGLĄD CYBER KOTKA")

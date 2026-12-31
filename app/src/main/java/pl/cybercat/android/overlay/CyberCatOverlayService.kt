@@ -22,11 +22,13 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
 import java.util.Calendar
+import kotlin.math.sqrt
 import pl.cybercat.android.MainActivity
 import pl.cybercat.android.R
 import pl.cybercat.android.behavior.CatAutonomySettingsStore
 import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.behavior.CatMotionEngine
+import pl.cybercat.android.behavior.CatMotionState
 import pl.cybercat.android.behavior.CatRoutineBehavior
 import pl.cybercat.android.behavior.CatRoutineContext
 import pl.cybercat.android.behavior.CatRoutineEngine
@@ -299,6 +301,9 @@ class CyberCatOverlayService : Service() {
             windowX = initialX
             windowY = initialY
             onTap = { handlePetTap() }
+            onDoubleTap = { handleDoubleTap() }
+            onLongPress = { handleLongPress() }
+            onSwipeGesture = { dx, dy -> handleSwipeGesture(dx, dy) }
             onUserDrag = { x, y, dragging -> moveByUser(x, y, dragging) }
         }
 
@@ -474,6 +479,59 @@ class CyberCatOverlayService : Service() {
         val emotion = personalityEngine.emotionFor(PetAction.PET, snapshot.profile, state)
         emotionEngine.request(emotion, EmotionSource.PET_INTERACTION)
         overlayView?.setEmotion(emotion)
+        overlayView?.showSpeech("Mrrr... tak jest dobrze!")
+        overlayView?.playAction(CatExpressiveAction.GREET, 950L)
+        lastDisplayedEmotion = emotion
+    }
+
+    private fun handleDoubleTap() {
+        noteUserInteraction()
+        val state = petStore.perform(PetAction.PLAY)
+        val snapshot = personalityStore.recordAction(PetAction.PLAY)
+        refreshMotionTuning(state, snapshot.profile)
+        val emotion = personalityEngine.emotionFor(PetAction.PLAY, snapshot.profile, state)
+        emotionEngine.request(emotion, EmotionSource.PET_INTERACTION)
+        overlayView?.setEmotion(emotion)
+        overlayView?.showSpeech("Ale zabawa!")
+        overlayView?.playAction(CatExpressiveAction.PLAY, 1_300L)
+        lastDisplayedEmotion = emotion
+    }
+
+    private fun handleLongPress() {
+        noteUserInteraction()
+        val state = petStore.perform(PetAction.PET)
+        val snapshot = personalityStore.recordAction(PetAction.PET)
+        refreshMotionTuning(state, snapshot.profile)
+        val emotion = CatEmotion.TENDERNESS
+        emotionEngine.request(emotion, EmotionSource.PET_INTERACTION)
+        overlayView?.setEmotion(emotion)
+        overlayView?.showSpeech("Lubię takie głaskanie.")
+        overlayView?.playAction(CatExpressiveAction.STRETCH, 1_450L)
+        lastDisplayedEmotion = emotion
+    }
+
+    private fun handleSwipeGesture(deltaX: Float, deltaY: Float) {
+        noteUserInteraction()
+        val params = layoutParams ?: return
+        val view = overlayView ?: return
+        val length = sqrt(deltaX * deltaX + deltaY * deltaY).coerceAtLeast(1f)
+        val targetX = (params.x + deltaX / length * dp(190)).toInt()
+        val targetY = (params.y + deltaY / length * dp(150)).toInt()
+        motionEngine?.chaseTo(
+            targetX,
+            targetY,
+            safeMinX,
+            safeMaxX,
+            safeMinY,
+            safeMaxY
+        )
+        val facing = if (deltaX < 0f) -1 else 1
+        view.setMotion(CatMotionState.RUN, facing)
+        view.showSpeech("Złap mnie!")
+        view.playAction(CatExpressiveAction.PLAY, 1_100L)
+        val emotion = CatEmotion.EXCITEMENT
+        emotionEngine.request(emotion, EmotionSource.PET_INTERACTION)
+        view.setEmotion(emotion)
         lastDisplayedEmotion = emotion
     }
 

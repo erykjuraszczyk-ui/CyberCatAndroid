@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.SystemClock
+import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -31,6 +32,25 @@ class CatOverlayView(context: Context) : View(context) {
     private val bitmapCache = mutableMapOf<CatEmotion, Bitmap?>()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val animation = CatAnimationEngine()
+    private var renderSize = 0f
+    private var speechText: String? = null
+    private var speechUntilMs = 0L
+    private var activeAction = CatExpressiveAction.NONE
+    private var actionStartedAtMs = 0L
+    private var actionUntilMs = 0L
+    private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(event: MotionEvent): Boolean = true
+        override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+            this@CatOverlayView.onTap?.invoke()
+            return true
+        }
+        override fun onDoubleTap(event: MotionEvent): Boolean {
+            this@CatOverlayView.onDoubleTap?.invoke()
+            return true
+        }
+        override fun onLongPress(event: MotionEvent) { this@CatOverlayView.onLongPress?.invoke() }
+    })
     private val spritePackStore = CatSpritePackStore(context)
     private val spriteCache = mutableMapOf<Int, Bitmap?>()
     private var previousSpriteIndex = CatSpriteCatalog.spriteIndex(CatEmotion.CALM)
@@ -45,6 +65,9 @@ class CatOverlayView(context: Context) : View(context) {
     var windowX: Int = 0
     var windowY: Int = 0
     var onTap: (() -> Unit)? = null
+    var onDoubleTap: (() -> Unit)? = null
+    var onLongPress: (() -> Unit)? = null
+    var onSwipeGesture: ((Float, Float) -> Unit)? = null
     var onUserDrag: ((x: Int, y: Int, dragging: Boolean) -> Unit)? = null
 
     private var emotionTransitionStartedAtMs = 0L
@@ -53,6 +76,19 @@ class CatOverlayView(context: Context) : View(context) {
     private var downWindowX = 0
     private var downWindowY = 0
     private var dragging = false
+
+    fun showSpeech(message: String, durationMs: Long = 2_400L) {
+        speechText = message.trim().take(56).takeIf { it.isNotBlank() }
+        speechUntilMs = SystemClock.uptimeMillis() + durationMs.coerceAtLeast(500L)
+        invalidate()
+    }
+
+    fun playAction(action: CatExpressiveAction, durationMs: Long = 900L) {
+        activeAction = action
+        actionStartedAtMs = SystemClock.uptimeMillis()
+        actionUntilMs = actionStartedAtMs + durationMs.coerceAtLeast(250L)
+        invalidate()
+    }
 
     fun setEmotion(value: CatEmotion) {
         if (emotion != value) {
@@ -93,11 +129,20 @@ class CatOverlayView(context: Context) : View(context) {
     }
 
     private fun drawSprite(canvas: Canvas, bitmap: Bitmap, pose: CatAnimationFrame, alpha: Int) {
-        val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        val target = RectF(0f, 0f, renderSize, renderSize)
         canvas.save()
-        canvas.translate(0f, pose.bodyOffsetY * (height / 128f))
-        canvas.rotate(pose.bodyRotation + pose.headTilt * 0.25f, width / 2f, height * 0.62f)
-        canvas.scale(pose.bodyScale, pose.bodyScale, width / 2f, height * 0.62f)
+        canvas.translate(0f, pose.bodyOffsetY * (renderSize / 128f))
+        canvas.rotate(
+            pose.bodyRotation + pose.headTilt * 0.25f,
+            renderSize / 2f,
+            renderSize * 0.62f
+        )
+        canvas.scale(
+            pose.bodyScale,
+            pose.bodyScale * pose.bodyScaleY,
+            renderSize / 2f,
+            renderSize * 0.62f
+        )
         paint.alpha = alpha.coerceIn(0, 255)
         canvas.drawBitmap(bitmap, null, target, paint)
         paint.alpha = 255
@@ -109,18 +154,37 @@ class CatOverlayView(context: Context) : View(context) {
         if (width <= 0 || height <= 0) return
 
         val now = SystemClock.uptimeMillis()
+        if (activeAction != CatExpressiveAction.NONE && now >= actionUntilMs) {
+            activeAction = CatExpressiveAction.NONE
+        }
+        if (speechText != null && now >= speechUntilMs) speechText = null
+
+        val bubbleHeight = if (speechText != null) dp(38).toFloat() else 0f
+        renderSize = minOf(width.toFloat(), (height.toFloat() - bubbleHeight).coerceAtLeast(1f))
+        val renderLeft = (width - renderSize) / 2f
+
         val elapsed = now - emotionTransitionStartedAtMs
         val progress = if (emotionTransitionStartedAtMs == 0L) 1f
             else (elapsed.toFloat() / EMOTION_TRANSITION_MS).coerceIn(0f, 1f)
         val eased = progress * progress * (3f - 2f * progress)
         val alpha = (150 + 105 * eased).toInt().coerceIn(0, 255)
-        val pose = animation.frameAt(now, motionState)
+        val actionProgress = if (activeAction == CatExpressiveAction.NONE) 0f else {
+            ((now - actionStartedAtMs).toFloat() /
+                (actionUntilMs - actionStartedAtMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+        }
+        val pose = animation.frameAt(now, motionState, activeAction, actionProgress)
 
-        val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
         canvas.save()
-        canvas.scale(0.94f + 0.06f * eased, 0.94f + 0.06f * eased, width / 2f, height / 2f)
-        if (direction < 0) canvas.scale(-1f, 1f, width / 2f, height / 2f)
+        canvas.translate(renderLeft, bubbleHeight)
+        canvas.scale(
+            0.94f + 0.06f * eased,
+            0.94f + 0.06f * eased,
+            renderSize / 2f,
+            renderSize / 2f
+        )
+        if (direction < 0) canvas.scale(-1f, 1f, renderSize / 2f, renderSize / 2f)
 
+        val target = RectF(0f, 0f, renderSize, renderSize)
         val spriteIndex = CatSpriteCatalog.spriteIndex(emotion)
         val sprite = loadSpriteBitmap(spriteIndex)
         if (sprite != null) {
@@ -147,9 +211,77 @@ class CatOverlayView(context: Context) : View(context) {
         }
         canvas.restore()
 
-        // Keep the 30 FPS service loop alive for smooth breathing and blinking.
+        if (speechText != null) drawSpeechBubble(canvas, speechText.orEmpty())
         postInvalidateOnAnimation()
     }
+
+    private fun drawSpeechBubble(canvas: Canvas, message: String) {
+        val margin = dp(6).toFloat()
+        val top = dp(3).toFloat()
+        val bottom = dp(35).toFloat()
+        val bubble = RectF(margin, top, width - margin, bottom)
+        bubblePaint.style = Paint.Style.FILL
+        bubblePaint.color = Color.argb(238, 13, 21, 38)
+        canvas.drawRoundRect(bubble, dp(11).toFloat(), dp(11).toFloat(), bubblePaint)
+        bubblePaint.style = Paint.Style.STROKE
+        bubblePaint.strokeWidth = dp(1.3f)
+        bubblePaint.color = CYAN
+        canvas.drawRoundRect(bubble, dp(11).toFloat(), dp(11).toFloat(), bubblePaint)
+
+        val available = bubble.width() - dp(14)
+        bubblePaint.style = Paint.Style.FILL
+        bubblePaint.color = Color.WHITE
+        bubblePaint.textAlign = Paint.Align.CENTER
+        bubblePaint.textSize = dp(11).toFloat()
+        bubblePaint.typeface = android.graphics.Typeface.create(
+            "sans-serif-medium",
+            android.graphics.Typeface.NORMAL
+        )
+
+        val first = StringBuilder()
+        val second = StringBuilder()
+        message.split(Regex("\\s+")).forEach { word ->
+            val candidate = if (first.isEmpty()) word else first.toString() + " " + word
+            if (bubblePaint.measureText(candidate) <= available && second.isEmpty()) {
+                first.clear()
+                first.append(candidate)
+            } else if (second.isEmpty()) {
+                second.append(word)
+            } else {
+                val candidateSecond = second.toString() + " " + word
+                if (bubblePaint.measureText(candidateSecond) <= available) {
+                    second.clear()
+                    second.append(candidateSecond)
+                }
+            }
+        }
+
+        val centerX = bubble.centerX()
+        if (second.isEmpty()) {
+            val baseline = bubble.centerY() - (bubblePaint.ascent() + bubblePaint.descent()) / 2f
+            canvas.drawText(first.toString(), centerX, baseline, bubblePaint)
+        } else {
+            canvas.drawText(first.toString(), centerX, bubble.centerY() - dp(4).toFloat(), bubblePaint)
+            canvas.drawText(second.toString(), centerX, bubble.centerY() + dp(9).toFloat(), bubblePaint)
+        }
+
+        val pointer = Path().apply {
+            moveTo(width / 2f - dp(5), bottom - dp(1))
+            lineTo(width / 2f, bottom + dp(4))
+            lineTo(width / 2f + dp(5), bottom - dp(1))
+            close()
+        }
+        bubblePaint.style = Paint.Style.FILL
+        bubblePaint.color = Color.rgb(13, 21, 38)
+        canvas.drawPath(pointer, bubblePaint)
+        bubblePaint.style = Paint.Style.STROKE
+        bubblePaint.color = CYAN
+        bubblePaint.strokeWidth = dp(1.2f)
+        canvas.drawPath(pointer, bubblePaint)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
 
     private fun loadEmotionBitmap(value: CatEmotion): Bitmap? {
         if (bitmapCache.containsKey(value)) return bitmapCache[value]
@@ -164,11 +296,10 @@ class CatOverlayView(context: Context) : View(context) {
 
     private fun drawCyberCat(canvas: Canvas, pose: CatAnimationFrame) {
         canvas.save()
-        canvas.scale(width / 128f, height / 128f)
-        if (direction < 0) canvas.scale(-1f, 1f, 64f, 64f)
+        canvas.scale(renderSize / 128f, renderSize / 128f)
         canvas.translate(0f, pose.bodyOffsetY)
         canvas.rotate(pose.bodyRotation, 64f, 76f)
-        canvas.scale(pose.bodyScale, pose.bodyScale, 64f, 76f)
+        canvas.scale(pose.bodyScale, pose.bodyScale * pose.bodyScaleY, 64f, 76f)
 
         drawTail(canvas, pose.tailAngle)
         drawBody(canvas, pose)
@@ -406,18 +537,25 @@ class CatOverlayView(context: Context) : View(context) {
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        gestureDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downRawX = event.rawX; downRawY = event.rawY
-                downWindowX = windowX; downWindowY = windowY
+                downRawX = event.rawX
+                downRawY = event.rawY
+                downWindowX = windowX
+                downWindowY = windowY
                 dragging = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.rawX - downRawX
                 val dy = event.rawY - downRawY
-                if (!dragging && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) dragging = true
-                if (dragging) onUserDrag?.invoke(downWindowX + dx.toInt(), downWindowY + dy.toInt(), true)
+                if (!dragging && (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop)) {
+                    dragging = true
+                }
+                if (dragging) {
+                    onUserDrag?.invoke(downWindowX + dx.toInt(), downWindowY + dy.toInt(), true)
+                }
                 return true
             }
             MotionEvent.ACTION_UP -> {
@@ -425,9 +563,11 @@ class CatOverlayView(context: Context) : View(context) {
                     val dx = event.rawX - downRawX
                     val dy = event.rawY - downRawY
                     onUserDrag?.invoke(downWindowX + dx.toInt(), downWindowY + dy.toInt(), false)
+                    if (kotlin.math.abs(dx) + kotlin.math.abs(dy) >= touchSlop * 3f) {
+                        onSwipeGesture?.invoke(dx, dy)
+                    }
                 } else {
                     performClick()
-                    onTap?.invoke()
                 }
                 dragging = false
                 return true
@@ -436,7 +576,7 @@ class CatOverlayView(context: Context) : View(context) {
                 if (dragging) onUserDrag?.invoke(windowX, windowY, false)
                 dragging = false
                 return true
-        }
+            }
         }
         return true
     }

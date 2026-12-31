@@ -35,6 +35,26 @@ class CatMotionEngine(
         stateUntilMs = 0L
     }
 
+    /** Starts a short user-triggered chase toward a target, clamped to the safe screen area. */
+    fun chaseTo(newX: Int, newY: Int, minX: Int, maxX: Int, minY: Int, maxY: Int) {
+        val safeMinX = minOf(minX, maxX)
+        val safeMaxX = maxOf(minX, maxX)
+        val safeMinY = minOf(minY, maxY)
+        val safeMaxY = maxOf(minY, maxY)
+        targetX = newX.coerceIn(safeMinX, safeMaxX).toFloat()
+        targetY = newY.coerceIn(safeMinY, safeMaxY).toFloat()
+        x = x.coerceIn(safeMinX.toFloat(), safeMaxX.toFloat())
+        y = y.coerceIn(safeMinY.toFloat(), safeMaxY.toFloat())
+        if (kotlin.math.abs(targetX - x) > 0.5f || kotlin.math.abs(targetY - y) > 0.5f) {
+            state = CatMotionState.RUN
+            stateUntilMs = Long.MAX_VALUE
+            if (kotlin.math.abs(targetX - x) > 0.5f) direction = if (targetX < x) -1 else 1
+        } else {
+            state = CatMotionState.IDLE
+            stateUntilMs = 0L
+        }
+    }
+
     fun step(
         minX: Int,
         maxX: Int,

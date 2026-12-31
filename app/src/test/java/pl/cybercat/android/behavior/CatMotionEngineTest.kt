@@ -31,6 +31,26 @@ class CatMotionEngineTest {
         assertTrue("cat did not explore lower half", visitedY.any { it > 700 })
     }
 
+    @Test fun userSwipeStartsARunTowardTheChosenPoint() {
+        val engine = CatMotionEngine(50, 50, 1f, Random(5))
+        engine.chaseTo(120, 100, 0, 120, 0, 100)
+        var frame = engine.step(0, 120, 1_000L, 33L, minY = 0, maxY = 100)
+        repeat(24) {
+            frame = engine.step(0, 120, 1_033L + it * 33L, 33L, minY = 0, maxY = 100)
+        }
+        assertTrue(frame.x in 118..120)
+        assertTrue(frame.y in 98..100)
+    }
+
+    @Test fun swipeTargetIsClampedToTheSafeScreenArea() {
+        val engine = CatMotionEngine(50, 50, 1f, Random(9))
+        engine.chaseTo(999, -500, 10, 300, 20, 200)
+        val frame = engine.step(10, 300, 1_000L, 33L, minY = 20, maxY = 200)
+        assertTrue(frame.x in 10..300)
+        assertTrue(frame.y in 20..200)
+        assertTrue(frame.direction > 0)
+    }
+
     @Test fun veryLowEnergyNeverSelectsRunningMovement() {
         val engine = CatMotionEngine(120, 500, 1f, Random(23))
         var now = 1_000L
