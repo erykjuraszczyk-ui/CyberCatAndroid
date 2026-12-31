@@ -484,7 +484,7 @@ class MainActivity : Activity() {
     private fun openOverlaySettings() {
         val intent = Intent(
             Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-            Uri.parse("package:$${packageName}")
+            Uri.parse("package:${packageName}")
         )
         startActivity(intent)
     }
