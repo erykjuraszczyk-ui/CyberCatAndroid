@@ -17,10 +17,15 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import pl.cybercat.android.overlay.CyberCatOverlayService
+import pl.cybercat.android.pet.PetAction
+import pl.cybercat.android.pet.PetStateStore
+import pl.cybercat.android.pet.PetStatusFormatter
 
 class MainActivity : Activity() {
 
     private lateinit var statusView: TextView
+    private lateinit var petStatsView: TextView
+    private val petStore by lazy { PetStateStore(applicationContext) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,7 +34,10 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::statusView.isInitialized) updateStatus()
+        if (::statusView.isInitialized) {
+            updateStatus()
+            updatePetStatus()
+        }
     }
 
     private fun buildScreen() {
@@ -64,6 +72,14 @@ class MainActivity : Activity() {
         }
         root.addView(statusView, matchWrap())
 
+        petStatsView = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setBackgroundColor(Color.rgb(25, 34, 52))
+        }
+        root.addView(petStatsView, matchWrap())
+
         addSpace(root, 18)
         addButton(root, "1. Zezwól na wyświetlanie nad aplikacjami") {
             openOverlaySettings()
@@ -74,6 +90,18 @@ class MainActivity : Activity() {
         addButton(root, "Zmień emocję kotka") {
             sendServiceAction(CyberCatOverlayService.ACTION_NEXT_EMOTION)
         }
+        addButton(root, "Pogłaszcz kotka") {
+            performCareAction(PetAction.PET)
+        }
+        addButton(root, "Daj wirtualną przekąskę") {
+            performCareAction(PetAction.SNACK)
+        }
+        addButton(root, "Pobaw się z kotkiem") {
+            performCareAction(PetAction.PLAY)
+        }
+        addButton(root, "Czas na odpoczynek") {
+            performCareAction(PetAction.REST)
+        }
         addButton(root, "Zatrzymaj kotka") {
             stopService(Intent(this, CyberCatOverlayService::class.java))
             Toast.makeText(this, "Cyber Kotek zatrzymany", Toast.LENGTH_SHORT).show()
@@ -81,7 +109,7 @@ class MainActivity : Activity() {
         }
 
         val note = TextView(this).apply {
-            text = "Wskazówka: po uruchomieniu przeciągaj kotka palcem. Pojedyncze dotknięcie zmienia jego ekspresję. Animacja zatrzymuje się po wyłączeniu ekranu."
+            text = "Wskazówka: pogłaszcz kotka dotykając go na ekranie. W panelu możesz też dać mu wirtualną przekąskę, pobawić się lub pomóc mu odpocząć. Postęp jest zapisywany lokalnie."
             textSize = 13f
             setTextColor(Color.rgb(180, 190, 210))
             setPadding(0, dp(20), 0, 0)
@@ -94,6 +122,25 @@ class MainActivity : Activity() {
         }
         setContentView(scroll)
         updateStatus()
+        updatePetStatus()
+    }
+
+    private fun performCareAction(action: PetAction) {
+        val state = petStore.perform(action)
+        petStatsView.text = PetStatusFormatter.summary(state)
+        val message = when (action) {
+            PetAction.PET -> "Kotek mruczy z zadowolenia."
+            PetAction.SNACK -> "Wirtualna przekąska podana."
+            PetAction.PLAY -> "Świetna zabawa!"
+            PetAction.REST -> "Czas na regenerację."
+        }
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updatePetStatus() {
+        if (::petStatsView.isInitialized) {
+            petStatsView.text = PetStatusFormatter.summary(petStore.getState())
+        }
     }
 
     private fun startCat() {
