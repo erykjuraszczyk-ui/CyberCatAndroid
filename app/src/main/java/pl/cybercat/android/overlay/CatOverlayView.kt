@@ -96,9 +96,8 @@ class CatOverlayView(context: Context) : View(context) {
         val target = RectF(0f, 0f, width.toFloat(), height.toFloat())
         canvas.save()
         canvas.translate(0f, pose.bodyOffsetY * (height / 128f))
-        canvas.rotate(pose.bodyRotation, width / 2f, height * 0.62f)
+        canvas.rotate(pose.bodyRotation + pose.headTilt * 0.25f, width / 2f, height * 0.62f)
         canvas.scale(pose.bodyScale, pose.bodyScale, width / 2f, height * 0.62f)
-        if (direction < 0) canvas.scale(-1f, 1f, width / 2f, height / 2f)
         paint.alpha = alpha.coerceIn(0, 255)
         canvas.drawBitmap(bitmap, null, target, paint)
         paint.alpha = 255
@@ -166,14 +165,18 @@ class CatOverlayView(context: Context) : View(context) {
     private fun drawCyberCat(canvas: Canvas, pose: CatAnimationFrame) {
         canvas.save()
         canvas.scale(width / 128f, height / 128f)
+        if (direction < 0) canvas.scale(-1f, 1f, 64f, 64f)
         canvas.translate(0f, pose.bodyOffsetY)
         canvas.rotate(pose.bodyRotation, 64f, 76f)
         canvas.scale(pose.bodyScale, pose.bodyScale, 64f, 76f)
 
         drawTail(canvas, pose.tailAngle)
-        drawBody(canvas)
+        drawBody(canvas, pose)
+        canvas.save()
+        canvas.rotate(pose.headTilt, 64f, 62f)
         drawHead(canvas, pose)
         drawFace(canvas, pose)
+        canvas.restore()
         drawCircuitDetails(canvas)
         canvas.restore()
     }
@@ -203,13 +206,11 @@ class CatOverlayView(context: Context) : View(context) {
         canvas.restore()
     }
 
-    private fun drawBody(canvas: Canvas) {
+    private fun drawBody(canvas: Canvas, pose: CatAnimationFrame) {
         // Main torso shell and layered shoulder / hip armor.
         oval(canvas, RectF(37f, 68f, 91f, 119f), BODY, STEEL, 2.4f)
         oval(canvas, RectF(31f, 76f, 53f, 103f), ARMOR, CYAN_DARK, 2f)
         oval(canvas, RectF(75f, 76f, 97f, 103f), ARMOR, MAGENTA_DARK, 2f)
-        oval(canvas, RectF(35f, 99f, 62f, 120f), BODY, CYAN, 1.8f)
-        oval(canvas, RectF(66f, 99f, 93f, 120f), BODY, MAGENTA, 1.8f)
 
         val chest = Path().apply {
             moveTo(49f, 72f); lineTo(64f, 88f); lineTo(79f, 72f)
@@ -220,14 +221,24 @@ class CatOverlayView(context: Context) : View(context) {
         strokeLine(canvas, 64f, 87f, 72f, 81f, CYAN, 2f)
         circle(canvas, 64f, 96f, 2.2f, MAGENTA)
 
-        // Front legs and articulated paws.
+        // Front paws are independent pivots with alternating stride.
+        canvas.save()
+        canvas.rotate(-pose.pawSwing, 50f, 104f)
         oval(canvas, RectF(43f, 91f, 58f, 115f), ARMOR, STEEL, 1.5f)
-        oval(canvas, RectF(69f, 91f, 84f, 115f), ARMOR, STEEL, 1.5f)
         oval(canvas, RectF(36f, 108f, 62f, 122f), BODY, CYAN, 1.8f)
-        oval(canvas, RectF(66f, 108f, 92f, 122f), BODY, MAGENTA, 1.8f)
-        for (x in listOf(43f, 50f, 57f, 73f, 80f, 87f)) {
+        for (x in listOf(43f, 50f, 57f)) {
             strokeLine(canvas, x, 114f, x + 1f, 118f, Color.rgb(137, 158, 183), 1f)
         }
+        canvas.restore()
+
+        canvas.save()
+        canvas.rotate(pose.pawSwing, 78f, 104f)
+        oval(canvas, RectF(69f, 91f, 84f, 115f), ARMOR, STEEL, 1.5f)
+        oval(canvas, RectF(66f, 108f, 92f, 122f), BODY, MAGENTA, 1.8f)
+        for (x in listOf(73f, 80f, 87f)) {
+            strokeLine(canvas, x, 114f, x + 1f, 118f, Color.rgb(137, 158, 183), 1f)
+        }
+        canvas.restore()
     }
 
     private fun drawHead(canvas: Canvas, pose: CatAnimationFrame) {

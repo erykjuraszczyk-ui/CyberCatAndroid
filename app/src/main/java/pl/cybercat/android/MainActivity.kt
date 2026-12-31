@@ -43,6 +43,7 @@ import pl.cybercat.android.assistant.LocalOpenAiProvider
 import pl.cybercat.android.backup.PetBackupCodec
 import pl.cybercat.android.backup.PetBackupSnapshot
 import pl.cybercat.android.behavior.CatAutonomySettingsStore
+import pl.cybercat.android.behavior.CatRoamingSettingsStore
 import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.overlay.CyberCatOverlayService
 import pl.cybercat.android.overlay.CatSpritePackStore
@@ -68,6 +69,7 @@ class MainActivity : Activity() {
     private val assistantSettingsStore by lazy { AssistantSettingsStore(applicationContext) }
     private val conversationMemoryStore by lazy { ConversationMemoryStore(applicationContext) }
     private val autonomySettingsStore by lazy { CatAutonomySettingsStore(applicationContext) }
+    private val roamingSettingsStore by lazy { CatRoamingSettingsStore(applicationContext) }
     private val assistantExecutor = Executors.newSingleThreadExecutor()
 
     private lateinit var modelEndpointInput: EditText
@@ -75,6 +77,7 @@ class MainActivity : Activity() {
     private lateinit var modelStatusView: TextView
     private lateinit var conversationMemoryCheckBox: CheckBox
     private lateinit var autonomyEnabledCheckBox: CheckBox
+    private lateinit var roamingEnabledCheckBox: CheckBox
     private var pendingBackupJson: String? = null
 
     private var textToSpeech: TextToSpeech? = null
@@ -231,6 +234,31 @@ class MainActivity : Activity() {
             setPadding(0, 0, 0, dp(8))
         }
         root.addView(autonomyHint, matchWrap())
+
+        addSpace(root, 18)
+        addSectionTitle(root, "SWOBODNE WĘDROWANIE")
+        roamingEnabledCheckBox = CheckBox(this).apply {
+            text = "Pozwól kotkowi spacerować po całym ekranie"
+            textSize = 13f
+            setTextColor(Color.rgb(205, 215, 232))
+            isChecked = roamingSettingsStore.isEnabled()
+            setOnCheckedChangeListener { _, enabled ->
+                roamingSettingsStore.setEnabled(enabled)
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enabled) "Swobodne wędrowanie włączone." else "Kotek pozostanie na obecnej wysokości.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        root.addView(roamingEnabledCheckBox, matchWrap())
+        val roamingHint = TextView(this).apply {
+            text = "Kotek wybiera punkty na różnych wysokościach i przechodzi między nimi, spacerując lub biegnąc. Pasek stanu, wycięcie aparatu i dolna nawigacja pozostają wolne. Możesz go nadal przeciągać palcem."
+            textSize = 12f
+            setTextColor(Color.rgb(160, 180, 200))
+            setPadding(0, 0, 0, dp(8))
+        }
+        root.addView(roamingHint, matchWrap())
 
         addSpace(root, 18)
         addSectionTitle(root, "WYGLĄD CYBER KOTKA")

@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.PixelFormat
+import android.util.DisplayMetrics
+import android.view.WindowInsets
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -28,14 +30,13 @@ import pl.cybercat.android.behavior.CatMotionEngine
 import pl.cybercat.android.behavior.CatRoutineBehavior
 import pl.cybercat.android.behavior.CatRoutineContext
 import pl.cybercat.android.behavior.CatRoutineEngine
+import pl.cybercat.android.behavior.CatRoamingSettingsStore
 import pl.cybercat.android.behavior.EmotionEngine
 import pl.cybercat.android.behavior.EmotionSource
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetStateStore
 import pl.cybercat.android.personality.PersonalityEngine
 import pl.cybercat.android.personality.PersonalityMemoryStore
-import kotlin.math.max
-import kotlin.math.min
 
 class CyberCatOverlayService : Service() {
 
@@ -45,6 +46,7 @@ class CyberCatOverlayService : Service() {
     private lateinit var petStore: PetStateStore
     private lateinit var personalityStore: PersonalityMemoryStore
     private lateinit var autonomySettingsStore: CatAutonomySettingsStore
+    private lateinit var roamingSettingsStore: CatRoamingSettingsStore
 
     private var lastUserInteractionAtMs = 0L
     private var lastRoutineEvaluationAtMs = 0L
@@ -61,6 +63,11 @@ class CyberCatOverlayService : Service() {
 
     private var screenWidth = 0
     private var screenHeight = 0
+    private var safeMinX = 0
+    private var safeMaxX = 0
+    private var safeMinY = 0
+    private var safeMaxY = 0
+    private var lastBoundsRefreshAtMs = 0L
     private var isUserDragging = false
     private var lastFrameAt = 0L
     private var emotionIndex = -1
@@ -98,20 +105,41 @@ class CyberCatOverlayService : Service() {
             val delta = if (lastFrameAt == 0L) FRAME_DELAY_MS else now - lastFrameAt
             lastFrameAt = now
 
+            if (now - lastBoundsRefreshAtMs >= BOUNDS_REFRESH_INTERVAL_MS) {
+                refreshScreenBounds(params.width)
+                lastBoundsRefreshAtMs = now
+                val clampedX = params.x.coerceIn(safeMinX, safeMaxX)
+                val clampedY = params.y.coerceIn(safeMinY, safeMaxY)
+                if (clampedX != params.x || clampedY != params.y) {
+                    params.x = clampedX
+                    params.y = clampedY
+                    motion.moveTo(params.x, params.y)
+                    try {
+                        windowManager.updateViewLayout(view, params)
+                    } catch (_: Exception) {
+                        stopOverlay()
+                        stopSelf()
+                        return
+                    }
+                }
+            }
+
             if (!isUserDragging) {
-                val maxX = max(0, screenWidth - params.width)
                 if (now - lastRoutineEvaluationAtMs >= ROUTINE_EVALUATION_INTERVAL_MS) {
                     lastRoutineEvaluationAtMs = now
                     evaluateAutonomousRoutine(now)
                 }
+                val roamingEnabled = roamingSettingsStore.isEnabled()
                 val frame = motion.step(
-                    minX = 0,
-                    maxX = maxX,
+                    minX = safeMinX,
+                    maxX = safeMaxX,
                     nowMs = now,
                     deltaMs = delta,
                     energy = motionEnergy,
                     playfulness = motionPlayfulness,
-                    calmness = motionCalmness
+                    calmness = motionCalmness,
+                    minY = if (roamingEnabled) safeMinY else params.y,
+                    maxY = if (roamingEnabled) safeMaxY else params.y
                 )
                 params.x = frame.x
                 params.y = frame.y
@@ -142,6 +170,7 @@ class CyberCatOverlayService : Service() {
         petStore = PetStateStore(applicationContext)
         personalityStore = PersonalityMemoryStore(applicationContext)
         autonomySettingsStore = CatAutonomySettingsStore(applicationContext)
+        roamingSettingsStore = CatRoamingSettingsStore(applicationContext)
         lastUserInteractionAtMs = SystemClock.elapsedRealtime()
         refreshMotionTuning()
         createNotificationChannel()
@@ -257,13 +286,14 @@ class CyberCatOverlayService : Service() {
     }
 
     private fun createOverlay() {
-        val metrics = resources.displayMetrics
-        screenWidth = metrics.widthPixels
-        screenHeight = metrics.heightPixels
-
         val size = dp(156)
-        val initialX = (screenWidth * 0.56f).toInt().coerceIn(0, max(0, screenWidth - size))
-        val initialY = (screenHeight - size - dp(160)).coerceAtLeast(dp(30))
+        refreshScreenBounds(size)
+        lastBoundsRefreshAtMs = SystemClock.elapsedRealtime()
+
+        val initialX = (safeMinX + (safeMaxX - safeMinX) * 0.62f)
+            .toInt().coerceIn(safeMinX, safeMaxX)
+        val initialY = (safeMinY + (safeMaxY - safeMinY) * 0.58f)
+            .toInt().coerceIn(safeMinY, safeMaxY)
 
         val view = CatOverlayView(this).apply {
             windowX = initialX
@@ -288,12 +318,58 @@ class CyberCatOverlayService : Service() {
         windowManager.addView(view, params)
         overlayView = view
         layoutParams = params
-        motionEngine = CatMotionEngine(initialX, initialY, metrics.density)
+        motionEngine = CatMotionEngine(initialX, initialY, resources.displayMetrics.density)
         lastUserInteractionAtMs = SystemClock.elapsedRealtime()
 
         lastFrameAt = 0L
         handler.removeCallbacks(frameLoop)
         if (screenActive) handler.post(frameLoop)
+    }
+
+    /** Keeps the complete overlay window inside the visible display, excluding bars and cutouts. */
+    private fun refreshScreenBounds(catSizePx: Int) {
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getRealMetrics(metrics)
+        screenWidth = metrics.widthPixels
+        screenHeight = metrics.heightPixels
+
+        var left = 0
+        var top = 0
+        var right = 0
+        var bottom = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                val insets = windowManager.currentWindowMetrics.windowInsets.getInsets(
+                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                )
+                left = insets.left
+                top = insets.top
+                right = insets.right
+                bottom = insets.bottom
+            }
+        }
+        if (top == 0) top = systemDimension("status_bar_height")
+        if (bottom == 0) bottom = systemDimension("navigation_bar_height")
+
+        val bounds = CatScreenBounds.calculate(
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            catSize = catSizePx,
+            insets = CatScreenInsets(left, top, right, bottom),
+            margin = dp(6)
+        )
+        safeMinX = bounds.minX
+        safeMaxX = bounds.maxX
+        safeMinY = bounds.minY
+        safeMaxY = bounds.maxY
+    }
+
+    private fun systemDimension(name: String): Int {
+        val resourceId = resources.getIdentifier(name, "dimen", "android")
+        return if (resourceId != 0) {
+            runCatching { resources.getDimensionPixelSize(resourceId) }.getOrDefault(0)
+        } else 0
     }
 
     private fun moveByUser(x: Int, y: Int, dragging: Boolean) {
@@ -302,10 +378,8 @@ class CyberCatOverlayService : Service() {
 
         isUserDragging = dragging
         if (!dragging) noteUserInteraction()
-        val maxX = max(0, screenWidth - params.width)
-        val maxY = max(0, screenHeight - params.height)
-        params.x = min(max(x, 0), maxX)
-        params.y = min(max(y, 0), maxY)
+        params.x = x.coerceIn(safeMinX, safeMaxX)
+        params.y = y.coerceIn(safeMinY, safeMaxY)
 
         try {
             windowManager.updateViewLayout(view, params)
@@ -472,6 +546,7 @@ class CyberCatOverlayService : Service() {
         private const val NOTIFICATION_ID = 7301
         private const val FRAME_DELAY_MS = 33L
         private const val ROUTINE_EVALUATION_INTERVAL_MS = 5_000L
+        private const val BOUNDS_REFRESH_INTERVAL_MS = 1_000L
         private const val AUTONOMOUS_EMOTION_DURATION_MS = 4_500L
     }
 }
