@@ -3,6 +3,8 @@ package pl.cybercat.android.backup
 import org.json.JSONArray
 import org.json.JSONObject
 import pl.cybercat.android.behavior.CatTouchZone
+import pl.cybercat.android.world.CatWorldEventType
+import pl.cybercat.android.world.CatWorldMemoryEvent
 import pl.cybercat.android.personality.MemoryEvent
 import pl.cybercat.android.personality.PersonalityProfile
 import pl.cybercat.android.personality.PersonalitySnapshot
@@ -13,7 +15,7 @@ data class PetBackupSnapshot(val petState: PetState, val personality: Personalit
 
 object PetBackupCodec {
     private const val FORMAT = "cyber-cat-backup"
-    private const val VERSION = 2
+    private const val VERSION = 3
     private const val LEGACY_VERSION = 1
     private const val MAX_TOUCH_ZONE_COUNT = 1_000_000
     const val MAX_BACKUP_BYTES = 128 * 1024
@@ -39,6 +41,13 @@ object PetBackupCodec {
                 (snapshot.personality.touchZoneCounts[zone] ?: 0).coerceIn(0, MAX_TOUCH_ZONE_COUNT)
             )
         }
+        val worldMemories = JSONArray()
+        snapshot.personality.worldMemories.take(20).forEach { event ->
+            worldMemories.put(
+                JSONObject().put("type", event.type.name)
+                    .put("occurredAtEpochMs", event.occurredAtEpochMs.coerceAtLeast(0L))
+            )
+        }
         val petJson = JSONObject()
             .put("energy", pet.energy).put("happiness", pet.happiness)
             .put("curiosity", pet.curiosity).put("satiety", pet.satiety)
@@ -50,6 +59,7 @@ object PetBackupCodec {
             .put("independence", profile.independence).put("interactions", profile.interactions)
             .put("actionCounts", counts).put("recentMemories", memories)
             .put("touchZoneCounts", touchCounts)
+            .put("worldMemories", worldMemories)
 
         return JSONObject().put("format", FORMAT).put("version", VERSION)
             .put("createdAtEpochMs", createdAtEpochMs.coerceAtLeast(0L))
@@ -111,9 +121,19 @@ object PetBackupCodec {
             require(count in 0..MAX_TOUCH_ZONE_COUNT) { "Nieprawidłowa liczba dotknięć." }
             count
         }
+        val worldMemoryJson = personality.optJSONArray("worldMemories")
+        require((worldMemoryJson?.length() ?: 0) <= 20) { "Kopia zawiera zbyt wiele zdarzeń świata." }
+        val worldMemories = (0 until (worldMemoryJson?.length() ?: 0)).map { index ->
+            val item = worldMemoryJson!!.getJSONObject(index)
+            val type = runCatching { CatWorldEventType.valueOf(item.getString("type")) }
+                .getOrElse { throw IllegalArgumentException("Nieznany typ zdarzenia świata.") }
+            val timestamp = item.getLong("occurredAtEpochMs")
+            require(timestamp >= 0L) { "Nieprawidłowy czas zdarzenia świata." }
+            CatWorldMemoryEvent(type, timestamp)
+        }
         return PetBackupSnapshot(
             petState.normalized(),
-            PersonalitySnapshot(profile.normalized(), memories, counts, touchZoneCounts)
+            PersonalitySnapshot(profile.normalized(), memories, counts, touchZoneCounts, worldMemories)
         )
     }
 

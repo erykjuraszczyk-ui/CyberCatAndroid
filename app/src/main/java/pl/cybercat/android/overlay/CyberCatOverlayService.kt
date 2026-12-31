@@ -43,6 +43,11 @@ import pl.cybercat.android.pet.PetStateStore
 import pl.cybercat.android.personality.CatHabitEngine
 import pl.cybercat.android.personality.PersonalityEngine
 import pl.cybercat.android.personality.PersonalityMemoryStore
+import pl.cybercat.android.world.CatWorldEngine
+import pl.cybercat.android.world.CatWorldEventType
+import pl.cybercat.android.world.CatWorldObjectType
+import pl.cybercat.android.world.CatWorldSettingsStore
+import pl.cybercat.android.world.CatWorldState
 
 class CyberCatOverlayService : Service() {
 
@@ -51,11 +56,13 @@ class CyberCatOverlayService : Service() {
     private val routineEngine = CatRoutineEngine()
     private val habitEngine = CatHabitEngine()
     private val touchReactionEngine = CatTouchReactionEngine()
+    private val worldEngine = CatWorldEngine()
     private lateinit var petStore: PetStateStore
     private lateinit var personalityStore: PersonalityMemoryStore
     private lateinit var autonomySettingsStore: CatAutonomySettingsStore
     private lateinit var roamingSettingsStore: CatRoamingSettingsStore
     private lateinit var laserSettingsStore: LaserGameSettingsStore
+    private lateinit var worldSettingsStore: CatWorldSettingsStore
 
     private var lastUserInteractionAtMs = 0L
     private var lastRoutineEvaluationAtMs = 0L
@@ -72,6 +79,12 @@ class CyberCatOverlayService : Service() {
     private var laserPointerView: LaserPointerView? = null
     private var laserLayoutParams: WindowManager.LayoutParams? = null
     private var laserCaught = false
+    private var worldObjectView: CatWorldObjectView? = null
+    private var worldObjectLayoutParams: WindowManager.LayoutParams? = null
+    private var worldObjectExpiresAtMs = 0L
+    private var nextWorldObjectAtMs = 0L
+    private var lastWorldRefreshAtMs = 0L
+    private var worldState = worldEngine.stateAt()
 
     private var screenWidth = 0
     private var screenHeight = 0
@@ -83,6 +96,10 @@ class CyberCatOverlayService : Service() {
     private var laserMaxX = 0
     private var laserMinY = 0
     private var laserMaxY = 0
+    private var worldMinX = 0
+    private var worldMaxX = 0
+    private var worldMinY = 0
+    private var worldMaxY = 0
     private var lastBoundsRefreshAtMs = 0L
     private var isUserDragging = false
     private var lastFrameAt = 0L
@@ -138,6 +155,17 @@ class CyberCatOverlayService : Service() {
                         return
                     }
                 }
+                worldObjectLayoutParams?.let { objectParams ->
+                    val oldX = objectParams.x
+                    val oldY = objectParams.y
+                    objectParams.x = objectParams.x.coerceIn(worldMinX, worldMaxX)
+                    objectParams.y = objectParams.y.coerceIn(worldMinY, worldMaxY)
+                    if (oldX != objectParams.x || oldY != objectParams.y) {
+                        worldObjectView?.let { objectView ->
+                            runCatching { windowManager.updateViewLayout(objectView, objectParams) }
+                        }
+                    }
+                }
                 laserLayoutParams?.let { laserParams ->
                     val oldX = laserParams.x
                     val oldY = laserParams.y
@@ -158,6 +186,11 @@ class CyberCatOverlayService : Service() {
                     lastRoutineEvaluationAtMs = now
                     evaluateAutonomousRoutine(now)
                 }
+                if (now - lastWorldRefreshAtMs >= WORLD_STATE_REFRESH_INTERVAL_MS) {
+                    refreshWorldState(showMessage = false)
+                }
+                if (!laserActive) updateWorldObject(now, params)
+
                 val roamingEnabled = roamingSettingsStore.isEnabled()
                 val frame = motion.step(
                     minX = safeMinX,
@@ -222,6 +255,7 @@ class CyberCatOverlayService : Service() {
         autonomySettingsStore = CatAutonomySettingsStore(applicationContext)
         roamingSettingsStore = CatRoamingSettingsStore(applicationContext)
         laserSettingsStore = LaserGameSettingsStore(applicationContext)
+        worldSettingsStore = CatWorldSettingsStore(applicationContext)
         lastUserInteractionAtMs = SystemClock.elapsedRealtime()
         refreshMotionTuning()
         createNotificationChannel()
@@ -276,6 +310,18 @@ class CyberCatOverlayService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
+            return START_NOT_STICKY
+        }
+
+        if (intent?.action == ACTION_REFRESH_WORLD) {
+            if (overlayView != null) {
+                refreshWorldState(showMessage = true)
+                noteUserInteraction()
+                return START_STICKY
+            }
+            worldState = worldEngine.stateAt(System.currentTimeMillis(), worldSettingsStore.weatherMode())
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
             return START_NOT_STICKY
         }
 
@@ -352,6 +398,7 @@ class CyberCatOverlayService : Service() {
             .toInt().coerceIn(safeMinY, safeMaxY)
 
         val view = CatOverlayView(this).apply {
+            setWorldState(worldEngine.stateAt(System.currentTimeMillis(), worldSettingsStore.weatherMode()))
             windowX = initialX
             windowY = initialY
             onTouchZone = { zone -> handlePetTap(zone) }
@@ -379,6 +426,9 @@ class CyberCatOverlayService : Service() {
         layoutParams = params
         motionEngine = CatMotionEngine(initialX, initialY, resources.displayMetrics.density)
         lastUserInteractionAtMs = SystemClock.elapsedRealtime()
+        worldState = worldEngine.stateAt(System.currentTimeMillis(), worldSettingsStore.weatherMode())
+        lastWorldRefreshAtMs = SystemClock.elapsedRealtime()
+        nextWorldObjectAtMs = SystemClock.elapsedRealtime() + WORLD_OBJECT_FIRST_DELAY_MS
 
         lastFrameAt = 0L
         handler.removeCallbacks(frameLoop)
@@ -419,6 +469,13 @@ class CyberCatOverlayService : Service() {
             insets = screenInsets,
             margin = dp(6)
         )
+        val worldBounds = CatScreenBounds.calculate(
+            screenWidth = screenWidth,
+            screenHeight = screenHeight,
+            catSize = dp(42),
+            insets = screenInsets,
+            margin = dp(6)
+        )
         val laserBounds = CatScreenBounds.calculate(
             screenWidth = screenWidth,
             screenHeight = screenHeight,
@@ -430,6 +487,10 @@ class CyberCatOverlayService : Service() {
         safeMaxX = bounds.maxX
         safeMinY = bounds.minY
         safeMaxY = bounds.maxY
+        worldMinX = worldBounds.minX
+        worldMaxX = worldBounds.maxX
+        worldMinY = worldBounds.minY
+        worldMaxY = worldBounds.maxY
         laserMinX = laserBounds.minX
         laserMaxX = laserBounds.maxX
         laserMinY = laserBounds.minY
@@ -443,6 +504,125 @@ class CyberCatOverlayService : Service() {
         } else 0
     }
 
+    private fun refreshWorldState(showMessage: Boolean) {
+        worldState = worldEngine.stateAt(
+            System.currentTimeMillis(),
+            worldSettingsStore.weatherMode()
+        )
+        lastWorldRefreshAtMs = SystemClock.elapsedRealtime()
+        overlayView?.setWorldState(worldState)
+        if (showMessage) overlayView?.showSpeech(worldState.caption)
+    }
+
+    private fun updateWorldObject(nowElapsedMs: Long, catParams: WindowManager.LayoutParams) {
+        if (worldObjectView != null) {
+            if (nowElapsedMs >= worldObjectExpiresAtMs) removeWorldObject()
+            return
+        }
+        if (nowElapsedMs < nextWorldObjectAtMs) return
+        if (nowElapsedMs - lastUserInteractionAtMs < WORLD_OBJECT_MIN_IDLE_MS) return
+
+        val size = dp(42)
+        val rightCandidate = catParams.x + catParams.width + dp(5)
+        val leftCandidate = catParams.x - size - dp(5)
+        val objectX = if (rightCandidate + size <= worldMaxX) {
+            rightCandidate
+        } else {
+            leftCandidate
+        }.coerceIn(worldMinX, worldMaxX)
+        val objectY = (catParams.y + dp(12)).coerceIn(worldMinY, worldMaxY)
+        val type = worldState.objectType
+        val objectView = CatWorldObjectView(this, type).apply {
+            onDiscovered = { handleWorldObjectDiscovered(type) }
+        }
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = objectX
+            y = objectY
+        }
+
+        try {
+            windowManager.addView(objectView, params)
+            worldObjectView = objectView
+            worldObjectLayoutParams = params
+            worldObjectExpiresAtMs = nowElapsedMs + WORLD_OBJECT_LIFETIME_MS
+            nextWorldObjectAtMs = nowElapsedMs + WORLD_OBJECT_INTERVAL_MS
+        } catch (_: Exception) {
+            worldObjectView = null
+            worldObjectLayoutParams = null
+            worldObjectExpiresAtMs = 0L
+            nextWorldObjectAtMs = nowElapsedMs + WORLD_OBJECT_RETRY_MS
+        }
+    }
+
+    private fun handleWorldObjectDiscovered(type: CatWorldObjectType) {
+        val params = worldObjectLayoutParams
+        removeWorldObject()
+        noteUserInteraction()
+
+        val event = worldEngine.eventFor(type)
+        personalityStore.recordWorldEvent(event)
+        val catParams = layoutParams
+        if (params != null && catParams != null) {
+            val targetX = params.x + params.width / 2 - catParams.width / 2
+            val targetY = params.y + params.height / 2 - catParams.height / 2
+            motionEngine?.chaseTo(
+                targetX,
+                targetY,
+                safeMinX,
+                safeMaxX,
+                safeMinY,
+                safeMaxY,
+                speedDpPerSecond = WORLD_OBJECT_CHASE_SPEED_DP_PER_SECOND
+            )
+            overlayView?.setMotion(
+                CatMotionState.RUN,
+                if (targetX < catParams.x) -1 else 1
+            )
+        }
+
+        val emotion = when (type) {
+            CatWorldObjectType.NEON_FLOWER -> CatEmotion.CURIOSITY
+            CatWorldObjectType.DATA_ORB -> CatEmotion.AMAZEMENT
+            CatWorldObjectType.ICE_CRYSTAL -> CatEmotion.SURPRISE
+            CatWorldObjectType.STAR -> CatEmotion.AMAZEMENT
+            CatWorldObjectType.RAIN_DROP -> CatEmotion.CURIOSITY
+        }
+        overlayView?.setEmotion(emotion)
+        overlayView?.showSpeech(
+            when (type) {
+                CatWorldObjectType.NEON_FLOWER -> "Znalazłem neonowy kwiat!"
+                CatWorldObjectType.DATA_ORB -> "O! Kula danych!"
+                CatWorldObjectType.ICE_CRYSTAL -> "Ale piękny kryształ!"
+                CatWorldObjectType.STAR -> "Złapałem gwiazdkę!"
+                CatWorldObjectType.RAIN_DROP -> "Kap, kap! Co to?"
+            }
+        )
+        overlayView?.playAction(CatExpressiveAction.POUNCE, 1_100L)
+        emotionEngine.request(emotion, EmotionSource.PET_INTERACTION)
+        lastDisplayedEmotion = emotion
+    }
+
+    private fun removeWorldObject() {
+        worldObjectView?.let { objectView ->
+            try {
+                windowManager.removeViewImmediate(objectView)
+            } catch (_: Exception) {
+                // The system may already have removed this small overlay window.
+            }
+        }
+        worldObjectView = null
+        worldObjectLayoutParams = null
+        worldObjectExpiresAtMs = 0L
+    }
+
     private fun toggleLaserPointer() {
         if (laserPointerView != null) {
             removeLaserPointer()
@@ -453,6 +633,7 @@ class CyberCatOverlayService : Service() {
             return
         }
 
+        removeWorldObject()
         val catParams = layoutParams ?: return
         val difficulty = laserSettingsStore.current()
         val dotSize = dp(difficulty.targetSizeDp)
@@ -763,6 +944,7 @@ class CyberCatOverlayService : Service() {
     private fun stopOverlay() {
         handler.removeCallbacks(frameLoop)
         removeLaserPointer()
+        removeWorldObject()
         overlayView?.let { view ->
             try {
                 windowManager.removeViewImmediate(view)
@@ -816,6 +998,14 @@ class CyberCatOverlayService : Service() {
         const val ACTION_SET_EMOTION = "pl.cybercat.android.action.SET_EMOTION"
         const val ACTION_RELOAD_SPRITES = "pl.cybercat.android.action.RELOAD_SPRITES"
         const val ACTION_TOGGLE_LASER = "pl.cybercat.android.action.TOGGLE_LASER"
+        const val ACTION_REFRESH_WORLD = "pl.cybercat.android.action.REFRESH_WORLD"
+        const val WORLD_STATE_REFRESH_INTERVAL_MS = 60_000L
+        const val WORLD_OBJECT_FIRST_DELAY_MS = 42_000L
+        const val WORLD_OBJECT_MIN_IDLE_MS = 35_000L
+        const val WORLD_OBJECT_INTERVAL_MS = 82_000L
+        const val WORLD_OBJECT_RETRY_MS = 24_000L
+        const val WORLD_OBJECT_LIFETIME_MS = 16_000L
+        const val WORLD_OBJECT_CHASE_SPEED_DP_PER_SECOND = 92f
         const val EXTRA_EMOTION = "emotion_name"
         const val EXTRA_DURATION_MS = "emotion_duration_ms"
 

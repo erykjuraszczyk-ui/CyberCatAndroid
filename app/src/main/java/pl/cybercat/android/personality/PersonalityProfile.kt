@@ -4,6 +4,7 @@ import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetState
+import pl.cybercat.android.world.CatWorldMemoryEvent
 
 /**
  * Game-facing personality values. These are deterministic character traits,
@@ -36,7 +37,8 @@ data class PersonalitySnapshot(
     val profile: PersonalityProfile,
     val recentMemories: List<MemoryEvent>,
     val actionCounts: Map<PetAction, Int>,
-    val touchZoneCounts: Map<CatTouchZone, Int> = emptyMap()
+    val touchZoneCounts: Map<CatTouchZone, Int> = emptyMap(),
+    val worldMemories: List<CatWorldMemoryEvent> = emptyList()
 ) {
     val favoriteAction: PetAction?
         get() = PetAction.values()

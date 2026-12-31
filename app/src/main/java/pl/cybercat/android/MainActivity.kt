@@ -54,6 +54,8 @@ import pl.cybercat.android.pet.PetStatusFormatter
 import pl.cybercat.android.personality.CatHabitEngine
 import pl.cybercat.android.personality.PersonalityMemoryStore
 import pl.cybercat.android.personality.PersonalityStatusFormatter
+import pl.cybercat.android.world.CatWorldEngine
+import pl.cybercat.android.world.CatWorldSettingsStore
 
 class MainActivity : Activity() {
 
@@ -66,6 +68,7 @@ class MainActivity : Activity() {
     private lateinit var assistantInput: EditText
     private lateinit var spritePackStatusView: TextView
     private lateinit var laserDifficultyView: TextView
+    private lateinit var worldStatusView: TextView
 
     private val petStore by lazy { PetStateStore(applicationContext) }
     private val personalityStore by lazy { PersonalityMemoryStore(applicationContext) }
@@ -75,6 +78,8 @@ class MainActivity : Activity() {
     private val roamingSettingsStore by lazy { CatRoamingSettingsStore(applicationContext) }
     private val laserSettingsStore by lazy { LaserGameSettingsStore(applicationContext) }
     private val catHabitEngine by lazy { CatHabitEngine() }
+    private val worldEngine by lazy { CatWorldEngine() }
+    private val worldSettingsStore by lazy { CatWorldSettingsStore(applicationContext) }
     private val assistantExecutor = Executors.newSingleThreadExecutor()
 
     private lateinit var modelEndpointInput: EditText
@@ -105,6 +110,7 @@ class MainActivity : Activity() {
         if (::statusView.isInitialized) {
             updateStatus()
             updatePetStatus()
+            updateWorldStatus()
         }
     }
 
@@ -367,6 +373,20 @@ class MainActivity : Activity() {
             laserDifficultyView.text = "Poziom polowania: ${next.polishLabel}"
             Toast.makeText(this, "Poziom polowania: ${next.polishLabel}", Toast.LENGTH_SHORT).show()
         }
+        addSpace(root, 12)
+        addSectionTitle(root, "ŚWIAT CYBER KOTKA")
+        worldStatusView = TextView(this).apply {
+            textSize = 13f
+            setTextColor(Color.rgb(160, 205, 225))
+            setPadding(0, 0, 0, dp(7))
+        }
+        root.addView(worldStatusView, matchWrap())
+        addButton(root, "Zmień pogodę świata") {
+            val next = worldSettingsStore.cycleWeatherMode()
+            updateWorldStatus()
+            sendServiceAction(CyberCatOverlayService.ACTION_REFRESH_WORLD)
+            Toast.makeText(this, "Pogoda świata: ${next.polishLabel}", Toast.LENGTH_SHORT).show()
+        }
         addButton(root, "Czas na odpoczynek") { performCareAction(PetAction.REST) }
         addButton(root, "Eksportuj zapis Tamagotchi") { exportPetBackup() }
         addButton(root, "Importuj zapis Tamagotchi") { importPetBackup() }
@@ -391,6 +411,7 @@ class MainActivity : Activity() {
         setContentView(outerScroll)
         updateStatus()
         updatePetStatus()
+        updateWorldStatus()
         updateLocalModelStatus()
     }
 
@@ -877,8 +898,22 @@ class MainActivity : Activity() {
         val snapshot = personalityStore.snapshot()
         personalityView.text = PersonalityStatusFormatter.profileText(snapshot)
         val habits = catHabitEngine.evaluate(snapshot, personalityStore.touchZoneCounts())
+        val worldHistory = snapshot.worldMemories.take(3).joinToString("\n") {
+            "• ${it.type.polishLabel}"
+        }
+        val worldSummary = if (worldHistory.isBlank()) {
+            ""
+        } else {
+            "\n\nOSTATNIE ODKRYCIA ŚWIATA:\n$worldHistory"
+        }
         memoryView.text = PersonalityStatusFormatter.memoryText(snapshot) +
-            "\n\n" + habits.summary()
+            "\n\n" + habits.summary() + worldSummary
+    }
+
+    private fun updateWorldStatus() {
+        if (!::worldStatusView.isInitialized) return
+        val state = worldEngine.stateAt(System.currentTimeMillis(), worldSettingsStore.weatherMode())
+        worldStatusView.text = "${state.caption}\nPogoda: ${worldSettingsStore.weatherMode().polishLabel} • obiekty świata pojawiają się podczas spokojnych chwil."
     }
 
     private fun startCat() {

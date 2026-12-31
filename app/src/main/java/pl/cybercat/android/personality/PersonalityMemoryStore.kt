@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import pl.cybercat.android.behavior.CatRoutineBehavior
 import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.pet.PetAction
+import pl.cybercat.android.world.CatWorldEventType
+import pl.cybercat.android.world.CatWorldMemoryEvent
 
 /**
  * Local-only personality and episodic memory store.
@@ -35,6 +37,7 @@ class PersonalityMemoryStore(context: Context) {
             .putInt(KEY_INDEPENDENCE, profile.independence)
             .putInt(KEY_INTERACTIONS, profile.interactions)
             .putString(KEY_MEMORIES, encodeMemories(memories))
+            .putString(KEY_WORLD_MEMORIES, encodeWorldMemories(snapshot.worldMemories.take(MAX_WORLD_MEMORIES)))
         PetAction.values().forEach { action ->
             editor.putInt(countKey(action), counts[action] ?: 0)
         }
@@ -75,6 +78,17 @@ class PersonalityMemoryStore(context: Context) {
         true
     }
 
+    fun recordWorldEvent(
+        type: CatWorldEventType,
+        occurredAtEpochMs: Long = System.currentTimeMillis()
+    ): List<CatWorldMemoryEvent> = synchronized(LOCK) {
+        val current = readSnapshot()
+        val updated = (listOf(CatWorldMemoryEvent(type, occurredAtEpochMs.coerceAtLeast(0L))) +
+            current.worldMemories).take(MAX_WORLD_MEMORIES)
+        preferences.edit().putString(KEY_WORLD_MEMORIES, encodeWorldMemories(updated)).apply()
+        updated
+    }
+
     /** Stores only a coarse touch-zone identifier, never raw touch coordinates. */
     fun recordTouchZone(zone: CatTouchZone) = synchronized(LOCK) {
         val key = touchZoneCountKey(zone)
@@ -112,7 +126,7 @@ class PersonalityMemoryStore(context: Context) {
         }
         editor.apply()
 
-        PersonalitySnapshot(nextProfile, memories, counts, current.touchZoneCounts)
+        PersonalitySnapshot(nextProfile, memories, counts, current.touchZoneCounts, current.worldMemories)
     }
 
     private fun readSnapshot(): PersonalitySnapshot {
@@ -132,11 +146,33 @@ class PersonalityMemoryStore(context: Context) {
         val touchCounts = CatTouchZone.values().associateWith { zone ->
             preferences.getInt(touchZoneCountKey(zone), 0).coerceAtLeast(0)
         }
-        return PersonalitySnapshot(profile, memories, counts, touchCounts)
+        val worldMemories = decodeWorldMemories(
+            preferences.getString(KEY_WORLD_MEMORIES, "").orEmpty()
+        )
+        return PersonalitySnapshot(profile, memories, counts, touchCounts, worldMemories)
     }
 
     private fun encodeMemories(memories: List<MemoryEvent>): String =
         memories.joinToString(";") { "${it.occurredAtEpochMs},${it.action.name}" }
+
+    private fun encodeWorldMemories(memories: List<CatWorldMemoryEvent>): String =
+        memories.take(MAX_WORLD_MEMORIES).joinToString(";") {
+            "${it.occurredAtEpochMs},${it.type.name}"
+        }
+
+    private fun decodeWorldMemories(raw: String): List<CatWorldMemoryEvent> {
+        if (raw.isBlank()) return emptyList()
+        return raw.split(';').mapNotNull { entry ->
+            val separator = entry.indexOf(',')
+            if (separator <= 0 || separator >= entry.lastIndex) return@mapNotNull null
+            val timestamp = entry.substring(0, separator).toLongOrNull()
+                ?.takeIf { it >= 0L } ?: return@mapNotNull null
+            val type = runCatching {
+                CatWorldEventType.valueOf(entry.substring(separator + 1))
+            }.getOrNull() ?: return@mapNotNull null
+            CatWorldMemoryEvent(type, timestamp)
+        }.take(MAX_WORLD_MEMORIES)
+    }
 
     private fun decodeMemories(raw: String): List<MemoryEvent> {
         if (raw.isBlank()) return emptyList()
@@ -165,10 +201,12 @@ class PersonalityMemoryStore(context: Context) {
         const val KEY_INDEPENDENCE = "independence"
         const val KEY_INTERACTIONS = "interactions"
         const val KEY_MEMORIES = "memories"
+        const val KEY_WORLD_MEMORIES = "world_memories"
         const val KEY_LAST_ROUTINE_INFLUENCE = "last_routine_influence"
         const val KEY_ROUTINE_EVENTS = "routine_events"
         const val ROUTINE_INFLUENCE_INTERVAL_MS = 15 * 60 * 1000L
         const val MAX_MEMORIES = 20
+        const val MAX_WORLD_MEMORIES = 20
         const val MAX_TOUCH_ZONE_COUNT = 1_000_000
         val LOCK = Any()
     }

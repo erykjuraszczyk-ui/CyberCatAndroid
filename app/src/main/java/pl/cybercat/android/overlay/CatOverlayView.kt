@@ -16,6 +16,10 @@ import android.view.ViewConfiguration
 import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.behavior.CatMotionState
+import pl.cybercat.android.world.CatDayPhase
+import pl.cybercat.android.world.CatWorldEngine
+import pl.cybercat.android.world.CatWorldState
+import pl.cybercat.android.world.CatWorldWeather
 
 /**
  * High-detail neon cyber-cat overlay.
@@ -40,6 +44,8 @@ class CatOverlayView(context: Context) : View(context) {
     private var actionStartedAtMs = 0L
     private var actionUntilMs = 0L
     private val bubblePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val worldPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var worldState: CatWorldState = CatWorldEngine().stateAt()
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean = true
         override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
@@ -121,6 +127,13 @@ class CatOverlayView(context: Context) : View(context) {
         }
     }
 
+    fun setWorldState(value: CatWorldState) {
+        if (worldState != value) {
+            worldState = value
+            invalidate()
+        }
+    }
+
     fun setMotion(state: CatMotionState, facing: Int) {
         motionState = state
         direction = if (facing < 0) -1 else 1
@@ -195,6 +208,12 @@ class CatOverlayView(context: Context) : View(context) {
                 (actionUntilMs - actionStartedAtMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
         }
         val pose = animation.frameAt(now, motionState, activeAction, actionProgress)
+
+        canvas.save()
+        canvas.translate(renderLeft, bubbleHeight)
+        canvas.scale(renderSize / 128f, renderSize / 128f)
+        drawWorldAtmosphere(canvas, now)
+        canvas.restore()
 
         canvas.save()
         canvas.translate(renderLeft, bubbleHeight)
@@ -315,6 +334,81 @@ class CatOverlayView(context: Context) : View(context) {
         }
         bitmapCache[value] = bitmap
         return bitmap
+    }
+
+    private fun drawWorldAtmosphere(canvas: Canvas, nowMs: Long) {
+        val phaseColor = when (worldState.dayPhase) {
+            CatDayPhase.DAWN -> Color.rgb(255, 155, 110)
+            CatDayPhase.DAY -> Color.rgb(60, 210, 245)
+            CatDayPhase.DUSK -> Color.rgb(255, 105, 165)
+            CatDayPhase.NIGHT -> Color.rgb(112, 115, 255)
+        }
+        worldPaint.style = Paint.Style.FILL
+        worldPaint.color = Color.argb(20, Color.red(phaseColor), Color.green(phaseColor), Color.blue(phaseColor))
+        canvas.drawCircle(64f, 64f, 59f, worldPaint)
+
+        val pulse = (kotlin.math.sin(nowMs / 530.0).toFloat() + 1f) * 0.5f
+        val twinkle = (110 + pulse * 120).toInt().coerceIn(0, 230)
+        val sparklePoints = arrayOf(
+            12f to 18f, 116f to 17f, 10f to 108f, 117f to 106f
+        )
+        when (worldState.weather) {
+            CatWorldWeather.CLEAR -> {
+                sparklePoints.forEachIndexed { index, point ->
+                    worldPaint.color = Color.argb(
+                        (twinkle - index * 12).coerceIn(30, 230),
+                        Color.red(phaseColor), Color.green(phaseColor), Color.blue(phaseColor)
+                    )
+                    canvas.drawCircle(point.first, point.second, 1.1f + pulse * 0.9f, worldPaint)
+                }
+            }
+            CatWorldWeather.CLOUDY -> {
+                worldPaint.color = Color.argb(42, 140, 170, 205)
+                canvas.drawCircle(13f, 27f, 5f, worldPaint)
+                canvas.drawCircle(19f, 25f, 6f, worldPaint)
+                canvas.drawCircle(25f, 28f, 4f, worldPaint)
+                canvas.drawCircle(102f, 24f, 4f, worldPaint)
+                canvas.drawCircle(108f, 22f, 6f, worldPaint)
+                canvas.drawCircle(114f, 25f, 4f, worldPaint)
+            }
+            CatWorldWeather.RAIN -> {
+                worldPaint.style = Paint.Style.STROKE
+                worldPaint.strokeWidth = 1.3f
+                worldPaint.strokeCap = Paint.Cap.ROUND
+                worldPaint.color = Color.argb(155, 65, 175, 255)
+                val drift = (nowMs / 70L) % 18L
+                for (i in 0..5) {
+                    val y = ((i * 23L + drift) % 128L).toFloat()
+                    val x = if (i % 2 == 0) 7f + (i % 3) * 4f else 111f + (i % 3) * 4f
+                    canvas.drawLine(x, y, x - 2f, y + 6f, worldPaint)
+                }
+                worldPaint.style = Paint.Style.FILL
+            }
+            CatWorldWeather.SNOW -> {
+                worldPaint.color = Color.argb(185, 190, 235, 255)
+                val drift = (nowMs / 95L) % 24L
+                for (i in 0..5) {
+                    val y = ((i * 21L + drift) % 128L).toFloat()
+                    val x = if (i % 2 == 0) 9f + (i % 3) * 3f else 109f + (i % 3) * 4f
+                    canvas.drawCircle(x, y, 1.5f + pulse, worldPaint)
+                }
+            }
+        }
+
+        if (worldState.dayPhase == CatDayPhase.NIGHT) {
+            worldPaint.color = Color.argb(210, 255, 225, 125)
+            canvas.drawCircle(110f, 12f, 4.2f, worldPaint)
+            worldPaint.color = Color.rgb(25, 30, 54)
+            canvas.drawCircle(112f, 10f, 3.8f, worldPaint)
+            worldPaint.color = Color.argb(180, 160, 185, 255)
+            sparklePoints.take(3).forEach { (x, y) ->
+                canvas.drawCircle(x, y, 1.5f + pulse, worldPaint)
+            }
+        } else if (worldState.dayPhase == CatDayPhase.DAWN || worldState.dayPhase == CatDayPhase.DUSK) {
+            worldPaint.color = Color.argb(110, 255, 175, 120)
+            canvas.drawCircle(12f, 12f, 5f, worldPaint)
+            canvas.drawCircle(116f, 115f, 3.5f, worldPaint)
+        }
     }
 
     private fun drawCyberCat(canvas: Canvas, pose: CatAnimationFrame) {
