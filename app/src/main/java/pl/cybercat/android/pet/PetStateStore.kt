@@ -27,6 +27,10 @@ class PetStateStore(context: Context) {
             updated
         }
 
+    fun restoreState(state: PetState) = synchronized(LOCK) {
+        writeState(state.normalized())
+    }
+
     private fun readState(): PetState {
         val initialTime = System.currentTimeMillis()
         return PetState(

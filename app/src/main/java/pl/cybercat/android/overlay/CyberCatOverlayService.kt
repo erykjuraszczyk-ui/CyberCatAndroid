@@ -173,6 +173,20 @@ class CyberCatOverlayService : Service() {
             }
         }
 
+        if (intent?.action == ACTION_SET_EMOTION) {
+            val selected = intent.getStringExtra(EXTRA_EMOTION)
+                ?.let { name -> CatEmotion.values().firstOrNull { it.name == name } }
+            if (selected != null) {
+                val duration = intent.getLongExtra(EXTRA_DURATION_MS, selected.defaultDurationMs)
+                    .coerceAtLeast(0L)
+                val accepted = emotionEngine.request(selected, EmotionSource.ASSISTANT, duration)
+                if (accepted) {
+                    overlayView?.setEmotion(selected)
+                    lastDisplayedEmotion = selected
+                }
+            }
+        }
+
         if (intent?.action == ACTION_NEXT_EMOTION) {
             showNextEmotion()
         }
@@ -347,6 +361,9 @@ class CyberCatOverlayService : Service() {
         const val ACTION_NEXT_EMOTION = "pl.cybercat.android.action.NEXT_EMOTION"
         const val ACTION_STOP = "pl.cybercat.android.action.STOP"
         const val ACTION_REFRESH_PET = "pl.cybercat.android.action.REFRESH_PET"
+        const val ACTION_SET_EMOTION = "pl.cybercat.android.action.SET_EMOTION"
+        const val EXTRA_EMOTION = "emotion_name"
+        const val EXTRA_DURATION_MS = "emotion_duration_ms"
 
         private const val CHANNEL_ID = "cyber_cat_overlay"
         private const val NOTIFICATION_ID = 7301

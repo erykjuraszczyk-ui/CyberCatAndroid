@@ -2,16 +2,18 @@
 
 **Cyber Cat** is a native Android virtual pet and floating assistant, initially tuned for REDMAGIC 7 running Android 13.
 
-## Current milestone: v0.7 — Assistant AI Brain
+## Current milestone: v0.8 — Emotion-Aware AI
 
-- Optional OpenAI-compatible local model server.
-- Offline command parser always handles supported phone and Tamagotchi actions first.
-- Model receives only the current message and a short Tamagotchi/personality context.
-- Model output is text-only; it cannot execute Android actions.
-- Local AI is disabled by default; no cloud endpoint is supported.
+- All 32 canonical cat emotions can be selected by the AI response contract.
+- Local phrase recognition provides simple emotion-aware replies while offline.
+- Up to eight recent conversation turns support continuity during a session.
+- Persistent chat memory is opt-in and disabled by default.
+- Tamagotchi state and personality can be exported/imported as a validated JSON backup.
+- Backup excludes conversation text and AI endpoint configuration.
 
 ## Previous milestones
 
+- **v0.7 — Assistant AI Brain:** optional OpenAI-compatible local model server.
 - **v0.6 — Assistant Core:** Polish chat, offline commands, on-demand voice recognition and Polish TTS.
 - **v0.5 — Personality & Memory:** five traits and a local memory of recent care actions.
 - **v0.4 — Tamagotchi Core:** locally persisted needs, bond, XP and level.
@@ -21,9 +23,8 @@
 ## Build and installation
 
 See:
+- [Emotion-Aware AI v0.8](docs/EMOTION_AWARE_AI_V0.8.md)
 - [Assistant AI Brain v0.7](docs/ASSISTANT_AI_BRAIN_V0.7.md)
-- [Assistant Core v0.6](docs/ASSISTANT_CORE_V0.6.md)
-- [Personality & Memory Core v0.5](docs/PERSONALITY_MEMORY_CORE_V0.5.md)
 
 A successful GitHub Actions run publishes a CyberCatAndroid-debug artifact containing the APK.
 
@@ -35,4 +36,4 @@ A successful GitHub Actions run publishes a CyberCatAndroid-debug artifact conta
 
 ## Privacy
 
-Pet state and personality remain local. Chat transcript is session-only. Microphone starts only after explicit user action and permission. The optional local model connection is off by default, accepts only private LAN/loopback IPv4 endpoints, and sends only the current message plus gameplay context. No account, contact, SMS, location or accessibility permission is requested.
+The local model is disabled by default and supports only a user-configured private-LAN endpoint. Chat history stays in RAM for the current session; persistent chat memory is a separate opt-in and is stored in app-private preferences (not encrypted in this milestone). Backups exclude chat history and AI settings. Microphone starts only after explicit user action and permission.

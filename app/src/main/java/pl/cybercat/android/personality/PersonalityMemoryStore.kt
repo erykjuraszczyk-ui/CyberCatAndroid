@@ -19,6 +19,26 @@ class PersonalityMemoryStore(context: Context) {
         readSnapshot()
     }
 
+    fun restoreSnapshot(snapshot: PersonalitySnapshot) = synchronized(LOCK) {
+        val profile = snapshot.profile.normalized()
+        val memories = snapshot.recentMemories.take(MAX_MEMORIES)
+        val counts = PetAction.values().associateWith { action ->
+            (snapshot.actionCounts[action] ?: 0).coerceAtLeast(0)
+        }
+        val editor = preferences.edit()
+            .putInt(KEY_AFFECTION, profile.affection)
+            .putInt(KEY_PLAYFULNESS, profile.playfulness)
+            .putInt(KEY_CURIOSITY, profile.curiosity)
+            .putInt(KEY_CALMNESS, profile.calmness)
+            .putInt(KEY_INDEPENDENCE, profile.independence)
+            .putInt(KEY_INTERACTIONS, profile.interactions)
+            .putString(KEY_MEMORIES, encodeMemories(memories))
+        PetAction.values().forEach { action ->
+            editor.putInt(countKey(action), counts[action] ?: 0)
+        }
+        editor.apply()
+    }
+
     fun recordAction(
         action: PetAction,
         occurredAtEpochMs: Long = System.currentTimeMillis()

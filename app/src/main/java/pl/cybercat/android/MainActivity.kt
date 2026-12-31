@@ -2,6 +2,7 @@ package pl.cybercat.android
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,20 +19,30 @@ import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.concurrent.Executors
 import pl.cybercat.android.assistant.AssistantCommand
 import pl.cybercat.android.assistant.AssistantCommandParser
+import pl.cybercat.android.assistant.ConversationMemoryStore
+import pl.cybercat.android.assistant.EmotionAwareReplyEngine
+import pl.cybercat.android.assistant.EmotionIntentClassifier
+import pl.cybercat.android.assistant.ModelReplyParser
 import pl.cybercat.android.assistant.AssistantResponseEngine
 import pl.cybercat.android.assistant.AssistantSettingsStore
 import pl.cybercat.android.assistant.AssistantContextBuilder
 import pl.cybercat.android.assistant.LocalModelEndpointValidator
 import pl.cybercat.android.assistant.LocalOpenAiProvider
+import pl.cybercat.android.backup.PetBackupCodec
+import pl.cybercat.android.backup.PetBackupSnapshot
+import pl.cybercat.android.behavior.CatEmotion
 import pl.cybercat.android.overlay.CyberCatOverlayService
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetStateStore
@@ -52,11 +63,14 @@ class MainActivity : Activity() {
     private val petStore by lazy { PetStateStore(applicationContext) }
     private val personalityStore by lazy { PersonalityMemoryStore(applicationContext) }
     private val assistantSettingsStore by lazy { AssistantSettingsStore(applicationContext) }
+    private val conversationMemoryStore by lazy { ConversationMemoryStore(applicationContext) }
     private val assistantExecutor = Executors.newSingleThreadExecutor()
 
     private lateinit var modelEndpointInput: EditText
     private lateinit var modelNameInput: EditText
     private lateinit var modelStatusView: TextView
+    private lateinit var conversationMemoryCheckBox: CheckBox
+    private var pendingBackupJson: String? = null
 
     private var textToSpeech: TextToSpeech? = null
     private var ttsReady = false
@@ -171,6 +185,22 @@ class MainActivity : Activity() {
         addButton(root, "Zapisz i włącz lokalny AI") { saveLocalModelSettings(enable = true) }
         addButton(root, "Wyłącz lokalny AI (tryb offline)") { saveLocalModelSettings(enable = false) }
 
+        conversationMemoryCheckBox = CheckBox(this).apply {
+            text = "Zapamiętuj rozmowy lokalnie także po zamknięciu aplikacji"
+            textSize = 13f
+            setTextColor(Color.rgb(205, 215, 232))
+            isChecked = conversationMemoryStore.isPersistentMemoryEnabled()
+            setOnCheckedChangeListener { _, enabled ->
+                conversationMemoryStore.setPersistentMemoryEnabled(enabled)
+                Toast.makeText(
+                    this@MainActivity,
+                    if (enabled) "Pamięć rozmowy zapisywana lokalnie." else "Trwała pamięć rozmowy wyłączona i wyczyszczona.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        root.addView(conversationMemoryCheckBox, matchWrap())
+
         addSpace(root, 18)
         addSectionTitle(root, "ROZMOWA Z CYBER KOTKIEM")
 
@@ -213,11 +243,12 @@ class MainActivity : Activity() {
         addButton(root, "Mów do Cyber Kotka") { startVoiceRecognition() }
         addButton(root, "Odczytaj ostatnią odpowiedź") { speakLatestReply() }
         addButton(root, "Pomoc – dostępne komendy") { handleAssistantMessage("pomoc") }
-        addButton(root, "Wyczyść rozmowę") {
+        addButton(root, "Wyczyść rozmowę i pamięć konwersacji") {
             conversationView.text = ""
+            conversationMemoryStore.clear()
             appendConversation(
                 "CYBER CAT",
-                "Rozmowa wyczyszczona. Pamięć Tamagotchi pozostała bez zmian."
+                "Rozmowa i pamięć konwersacji wyczyszczone. Dane Tamagotchi pozostały bez zmian."
             )
         }
 
@@ -233,6 +264,8 @@ class MainActivity : Activity() {
         addButton(root, "Daj wirtualną przekąskę") { performCareAction(PetAction.SNACK) }
         addButton(root, "Pobaw się z kotkiem") { performCareAction(PetAction.PLAY) }
         addButton(root, "Czas na odpoczynek") { performCareAction(PetAction.REST) }
+        addButton(root, "Eksportuj zapis Tamagotchi") { exportPetBackup() }
+        addButton(root, "Importuj zapis Tamagotchi") { importPetBackup() }
         addButton(root, "Zatrzymaj kotka") {
             stopService(Intent(this, CyberCatOverlayService::class.java))
             Toast.makeText(this, "Cyber Kotek zatrzymany", Toast.LENGTH_SHORT).show()
@@ -240,7 +273,7 @@ class MainActivity : Activity() {
         }
 
         val note = TextView(this).apply {
-            text = "Mikrofon działa wyłącznie po naciśnięciu przycisku. Rozmowa tekstowa jest tymczasowa i znika po zamknięciu aplikacji. Stan Tamagotchi i osobowość pozostają zapisane lokalnie. Lokalny AI jest opcjonalny i domyślnie wyłączony; po włączeniu wysyłana jest bieżąca wiadomość do wskazanego serwera w prywatnej sieci."
+            text = "Mikrofon działa wyłącznie po naciśnięciu przycisku. Rozmowa jest tymczasowa, chyba że włączysz trwałą pamięć. Stan Tamagotchi i osobowość pozostają lokalne. Lokalny AI jest domyślnie wyłączony; po włączeniu do serwera LAN trafia bieżąca wiadomość, do 8 poprzednich wymian oraz kontekst stanu gry."
             textSize = 13f
             setTextColor(Color.rgb(180, 190, 210))
             setPadding(0, dp(20), 0, 0)
@@ -284,7 +317,14 @@ class MainActivity : Activity() {
 
         val settings = assistantSettingsStore.load()
         if (!settings.enabled) {
-            showAssistantReply(AssistantResponseEngine.unknown())
+            val emotionalReply = EmotionAwareReplyEngine.respond(message)
+            if (emotionalReply != null) {
+                applyAssistantEmotion(emotionalReply.emotion)
+                conversationMemoryStore.recordTurn(message, emotionalReply.text)
+                showAssistantReply(emotionalReply.text)
+            } else {
+                showAssistantReply(AssistantResponseEngine.unknown())
+            }
             return
         }
         if (!LocalModelEndpointValidator.isAllowed(settings.endpoint)) {
@@ -293,22 +333,45 @@ class MainActivity : Activity() {
         }
 
         appendConversation("CYBER CAT", "Łączę się z lokalnym modelem…")
+        val detectedEmotion = EmotionIntentClassifier.classify(message)
         val context = AssistantContextBuilder.build(
             PetStatusFormatter.summary(petStore.getState()),
-            PersonalityStatusFormatter.profileText(personalityStore.snapshot())
+            PersonalityStatusFormatter.profileText(personalityStore.snapshot()),
+            detectedEmotion
         )
+        val previousTurns = conversationMemoryStore.recentTurns()
         assistantExecutor.execute {
             val result = runCatching {
-                LocalOpenAiProvider(settings).respond(message, context)
+                val raw = LocalOpenAiProvider(settings).respond(message, context, previousTurns)
+                ModelReplyParser.parse(raw, message)
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                val reply = result.getOrElse { error ->
-                    "Nie udało się uzyskać odpowiedzi lokalnego modelu: " +
-                        (error.message ?: "sprawdź serwer i połączenie Wi-Fi.")
+                val response = result.getOrElse { error ->
+                    showAssistantReply(
+                        "Nie udało się uzyskać odpowiedzi lokalnego modelu: " +
+                            (error.message ?: "sprawdź serwer i połączenie Wi-Fi.")
+                    )
+                    return@runOnUiThread
                 }
-                showAssistantReply(reply)
+                applyAssistantEmotion(response.emotion)
+                conversationMemoryStore.recordTurn(message, response.text)
+                showAssistantReply(response.text)
             }
+        }
+    }
+
+    private fun applyAssistantEmotion(emotion: CatEmotion) {
+        if (!Settings.canDrawOverlays(this)) return
+        val intent = Intent(this, CyberCatOverlayService::class.java).apply {
+            action = CyberCatOverlayService.ACTION_SET_EMOTION
+            putExtra(CyberCatOverlayService.EXTRA_EMOTION, emotion.name)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+            else startService(intent)
+        } catch (_: Exception) {
+            // A missing overlay permission must not interrupt chat.
         }
     }
 
@@ -470,15 +533,108 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun exportPetBackup() {
+        val snapshot = PetBackupSnapshot(petStore.getState(), personalityStore.snapshot())
+        pendingBackupJson = PetBackupCodec.encode(snapshot)
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+            putExtra(Intent.EXTRA_TITLE, "cyber-cat-backup.json")
+        }
+        try {
+            startActivityForResult(intent, REQUEST_BACKUP_EXPORT)
+        } catch (_: Exception) {
+            pendingBackupJson = null
+            Toast.makeText(this, "Nie udało się otworzyć wyboru miejsca zapisu.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun importPetBackup() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/json"
+        }
+        try {
+            startActivityForResult(intent, REQUEST_BACKUP_IMPORT)
+        } catch (_: Exception) {
+            Toast.makeText(this, "Nie udało się otworzyć wyboru kopii.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun handleBackupImport(uri: Uri) {
+        val parsed = runCatching {
+            val bytes = contentResolver.openInputStream(uri)?.use { input ->
+                val output = ByteArrayOutputStream()
+                val buffer = ByteArray(4096)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    require(total <= PetBackupCodec.MAX_BACKUP_BYTES) { "Plik kopii jest zbyt duży." }
+                    output.write(buffer, 0, count)
+                }
+                output.toByteArray()
+            } ?: throw IllegalStateException("Nie można odczytać wybranego pliku.")
+            PetBackupCodec.decode(String(bytes, StandardCharsets.UTF_8))
+        }.getOrElse { error ->
+            Toast.makeText(
+                this,
+                "Nieprawidłowa kopia: ${error.message ?: "błąd odczytu"}.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Przywrócić zapis Tamagotchi?")
+            .setMessage(
+                "Import zastąpi obecne parametry i osobowość kotka.\n\n" +
+                    "Poziom: ${parsed.petState.level}\n" +
+                    "Więź: ${parsed.petState.bond}%\n" +
+                    "Wpisy pamięci: ${parsed.personality.recentMemories.size}\n\n" +
+                    "Pamięć rozmowy i ustawienia AI nie są częścią kopii."
+            )
+            .setNegativeButton("Anuluj", null)
+            .setPositiveButton("Przywróć") { _, _ ->
+                petStore.restoreState(parsed.petState)
+                personalityStore.restoreSnapshot(parsed.personality)
+                updatePetStatus()
+                sendServiceAction(CyberCatOverlayService.ACTION_REFRESH_PET)
+                Toast.makeText(this, "Zapis Tamagotchi przywrócony.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
     @Deprecated("Handled for compatibility with the current minimum Android API.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_VOICE && resultCode == RESULT_OK) {
-            val recognized = data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-            if (!recognized.isNullOrBlank()) {
-                handleAssistantMessage(recognized)
+        if (resultCode != RESULT_OK || data == null) {
+            if (requestCode == REQUEST_BACKUP_EXPORT) pendingBackupJson = null
+            return
+        }
+        when (requestCode) {
+            REQUEST_BACKUP_EXPORT -> {
+                val json = pendingBackupJson
+                pendingBackupJson = null
+                val uri = data.data
+                if (json != null && uri != null) {
+                    val saved = runCatching {
+                        contentResolver.openOutputStream(uri)?.use { output ->
+                            output.write(json.toByteArray(StandardCharsets.UTF_8))
+                        } ?: throw IllegalStateException("Nie można zapisać wybranego pliku.")
+                    }.isSuccess
+                    Toast.makeText(
+                        this,
+                        if (saved) "Kopia Tamagotchi została zapisana." else "Nie udało się zapisać kopii.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+            REQUEST_BACKUP_IMPORT -> data.data?.let(::handleBackupImport)
+            REQUEST_VOICE -> {
+                val recognized = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+                if (!recognized.isNullOrBlank()) handleAssistantMessage(recognized)
             }
         }
     }
@@ -664,5 +820,7 @@ class MainActivity : Activity() {
         private const val REQUEST_NOTIFICATIONS = 3001
         private const val REQUEST_AUDIO = 3002
         private const val REQUEST_VOICE = 3003
+        private const val REQUEST_BACKUP_EXPORT = 3004
+        private const val REQUEST_BACKUP_IMPORT = 3005
     }
 }
