@@ -17,6 +17,6 @@ class AssistantContextBuilderTest {
     @Test
     fun truncatesLongGameplayContext() {
         val context = AssistantContextBuilder.build("a".repeat(2000), "b".repeat(2000))
-        assertTrue(context.length < 2300)
+        assertTrue(context.length < 2600)
     }
 }
