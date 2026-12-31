@@ -128,6 +128,7 @@ class MainActivity : Activity() {
     private fun performCareAction(action: PetAction) {
         val state = petStore.perform(action)
         petStatsView.text = PetStatusFormatter.summary(state)
+        sendServiceAction(CyberCatOverlayService.ACTION_REFRESH_PET)
         val message = when (action) {
             PetAction.PET -> "Kotek mruczy z zadowolenia."
             PetAction.SNACK -> "Wirtualna przekąska podana."
