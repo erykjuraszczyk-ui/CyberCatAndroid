@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.json.JSONObject
+import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.personality.MemoryEvent
 import pl.cybercat.android.personality.PersonalityProfile
 import pl.cybercat.android.personality.PersonalitySnapshot
@@ -18,7 +20,14 @@ class PetBackupCodecTest {
             PersonalitySnapshot(
                 PersonalityProfile(affection=60,playfulness=70,curiosity=80,calmness=45,independence=35,interactions=12),
                 listOf(MemoryEvent(PetAction.PLAY, 123L), MemoryEvent(PetAction.PET, 456L)),
-                mapOf(PetAction.PLAY to 3, PetAction.PET to 4, PetAction.SNACK to 2, PetAction.REST to 1)
+                mapOf(PetAction.PLAY to 3, PetAction.PET to 4, PetAction.SNACK to 2, PetAction.REST to 1),
+                CatTouchZone.values().associateWith { zone ->
+                    when (zone) {
+                        CatTouchZone.HEAD -> 6
+                        CatTouchZone.TAIL -> 2
+                        else -> 0
+                    }
+                }
             )
         )
         val restored = PetBackupCodec.decode(PetBackupCodec.encode(source, 999L))
@@ -26,6 +35,7 @@ class PetBackupCodecTest {
         assertEquals(source.personality.profile, restored.personality.profile)
         assertEquals(source.personality.recentMemories, restored.personality.recentMemories)
         assertEquals(source.personality.actionCounts, restored.personality.actionCounts)
+        assertEquals(source.personality.touchZoneCounts, restored.personality.touchZoneCounts)
     }
 
     @Test
@@ -46,4 +56,36 @@ class PetBackupCodecTest {
         }.exceptionOrNull()
         assertTrue(error is IllegalArgumentException)
     }
+
+    @Test
+    fun acceptsVersionOneBackupsWithoutTouchZoneHistory() {
+        val source = PetBackupSnapshot(
+            PetState(),
+            PersonalitySnapshot(PersonalityProfile(), emptyList(), emptyMap())
+        )
+        val legacy = JSONObject(PetBackupCodec.encode(source)).apply {
+            put("version", 1)
+            getJSONObject("personality").remove("touchZoneCounts")
+        }.toString()
+
+        val restored = PetBackupCodec.decode(legacy)
+        assertTrue(restored.personality.touchZoneCounts.values.all { it == 0 })
+    }
+
+    @Test
+    fun rejectsOutOfRangeTouchZoneHistory() {
+        val source = PetBackupSnapshot(
+            PetState(),
+            PersonalitySnapshot(PersonalityProfile(), emptyList(), emptyMap())
+        )
+        val invalid = JSONObject(PetBackupCodec.encode(source)).apply {
+            getJSONObject("personality")
+                .getJSONObject("touchZoneCounts")
+                .put(CatTouchZone.HEAD.name, -1)
+        }.toString()
+
+        runCatching { PetBackupCodec.decode(invalid) }
+            .onSuccess { fail("Expected invalid touch-zone history to be rejected") }
+    }
+
 }

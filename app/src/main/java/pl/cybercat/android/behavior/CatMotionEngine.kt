@@ -23,6 +23,7 @@ class CatMotionEngine(
     private var state = CatMotionState.IDLE
     private var stateUntilMs = 0L
     private var nextUpperVerticalBand = true
+    private var chaseSpeedDpPerSecond = DEFAULT_RUN_SPEED_DP_PER_SECOND
 
     init { require(density > 0f) }
 
@@ -31,6 +32,7 @@ class CatMotionEngine(
         targetX = x
         targetY = y
         state = CatMotionState.IDLE
+        chaseSpeedDpPerSecond = DEFAULT_RUN_SPEED_DP_PER_SECOND
         stateUntilMs = Long.MAX_VALUE
     }
 
@@ -40,11 +42,22 @@ class CatMotionEngine(
         targetX = x
         targetY = y
         state = CatMotionState.IDLE
+        chaseSpeedDpPerSecond = DEFAULT_RUN_SPEED_DP_PER_SECOND
         stateUntilMs = 0L
     }
 
     /** Starts a short user-triggered chase toward a target, clamped to the safe screen area. */
-    fun chaseTo(newX: Int, newY: Int, minX: Int, maxX: Int, minY: Int, maxY: Int) {
+    fun chaseTo(
+        newX: Int,
+        newY: Int,
+        minX: Int,
+        maxX: Int,
+        minY: Int,
+        maxY: Int,
+        speedDpPerSecond: Float = DEFAULT_RUN_SPEED_DP_PER_SECOND
+    ) {
+        require(speedDpPerSecond > 0f)
+        chaseSpeedDpPerSecond = speedDpPerSecond
         val safeMinX = minOf(minX, maxX)
         val safeMaxX = maxOf(minX, maxX)
         val safeMinY = minOf(minY, maxY)
@@ -112,6 +125,7 @@ class CatMotionEngine(
                 state = CatMotionState.IDLE
                 stateUntilMs = nowMs + random.nextLong(900L, 2_500L)
             } else {
+                chaseSpeedDpPerSecond = DEFAULT_RUN_SPEED_DP_PER_SECOND
                 chooseRoamingTarget(safeMinX, safeMaxX, safeMinY, safeMaxY)
                 stateUntilMs = nowMs + random.nextLong(1_800L, 4_600L)
             }
@@ -122,7 +136,7 @@ class CatMotionEngine(
             val dy = targetY - y
             val distance = sqrt(dx * dx + dy * dy)
             val speedDpPerSecond = when {
-                state == CatMotionState.RUN -> 104f
+                state == CatMotionState.RUN -> chaseSpeedDpPerSecond
                 energy <= 40 -> 28f
                 else -> 43f
             }
@@ -183,4 +197,8 @@ class CatMotionEngine(
     private fun randomCoordinate(minimum: Int, maximum: Int): Float =
         if (maximum <= minimum) minimum.toFloat()
         else random.nextInt(minimum, maximum + 1).toFloat()
+
+    private companion object {
+        const val DEFAULT_RUN_SPEED_DP_PER_SECOND = 104f
+    }
 }

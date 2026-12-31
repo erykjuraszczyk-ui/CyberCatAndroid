@@ -1,6 +1,7 @@
 package pl.cybercat.android.behavior
 
 import kotlin.random.Random
+import pl.cybercat.android.pet.PetAction
 
 enum class CatRoutineBehavior(val emotion: CatEmotion) {
     GREET(CatEmotion.GRATITUDE),
@@ -21,7 +22,9 @@ data class CatRoutineContext(
     val affection: Int,
     val playfulness: Int,
     val calmness: Int,
-    val independence: Int
+    val independence: Int,
+    val preferredAction: PetAction? = null,
+    val habitConfidence: Int = 0
 ) {
     fun normalized(): CatRoutineContext = copy(
         hourOfDay = hourOfDay.coerceIn(0, 23),
@@ -32,7 +35,8 @@ data class CatRoutineContext(
         affection = affection.coerceIn(0, 100),
         playfulness = playfulness.coerceIn(0, 100),
         calmness = calmness.coerceIn(0, 100),
-        independence = independence.coerceIn(0, 100)
+        independence = independence.coerceIn(0, 100),
+        habitConfidence = habitConfidence.coerceIn(0, 100)
     )
 }
 
@@ -67,6 +71,14 @@ class CatRoutineEngine(
 
             state.hourOfDay < 6 || state.hourOfDay >= 23 -> CatRoutineBehavior.NAP
             state.happiness <= 25 -> CatRoutineBehavior.GREET
+            state.habitConfidence >= 40 && state.preferredAction == PetAction.PLAY && state.energy >= 35 ->
+                CatRoutineBehavior.PLAY
+            state.habitConfidence >= 40 && state.preferredAction == PetAction.PET ->
+                CatRoutineBehavior.GREET
+            state.habitConfidence >= 45 && state.preferredAction == PetAction.REST && state.energy <= 72 ->
+                CatRoutineBehavior.REST
+            state.habitConfidence >= 45 && state.preferredAction == PetAction.SNACK && state.curiosity >= 35 ->
+                CatRoutineBehavior.EXPLORE
             state.playfulness >= 95 -> CatRoutineBehavior.PLAY
             state.playfulness >= 68 && random.nextInt(100) < 58 -> CatRoutineBehavior.PLAY
             state.curiosity >= 68 && random.nextInt(100) < 62 -> CatRoutineBehavior.EXPLORE

@@ -14,6 +14,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import pl.cybercat.android.behavior.CatEmotion
+import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.behavior.CatMotionState
 
 /**
@@ -42,7 +43,9 @@ class CatOverlayView(context: Context) : View(context) {
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(event: MotionEvent): Boolean = true
         override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
-            this@CatOverlayView.onTap?.invoke()
+            val zone = detectTouchZone()
+            if (this@CatOverlayView.onTouchZone != null) this@CatOverlayView.onTouchZone?.invoke(zone)
+            else this@CatOverlayView.onTap?.invoke()
             return true
         }
         override fun onDoubleTap(event: MotionEvent): Boolean {
@@ -65,17 +68,36 @@ class CatOverlayView(context: Context) : View(context) {
     var windowX: Int = 0
     var windowY: Int = 0
     var onTap: (() -> Unit)? = null
+    var onTouchZone: ((CatTouchZone) -> Unit)? = null
     var onDoubleTap: (() -> Unit)? = null
     var onLongPress: (() -> Unit)? = null
     var onSwipeGesture: ((Float, Float) -> Unit)? = null
     var onUserDrag: ((x: Int, y: Int, dragging: Boolean) -> Unit)? = null
 
     private var emotionTransitionStartedAtMs = 0L
+    private var touchDownX = 0f
+    private var touchDownY = 0f
     private var downRawX = 0f
     private var downRawY = 0f
     private var downWindowX = 0
     private var downWindowY = 0
     private var dragging = false
+
+    private fun detectTouchZone(): CatTouchZone {
+        if (speechText != null && SystemClock.uptimeMillis() >= speechUntilMs) speechText = null
+        val bubbleHeight = if (speechText != null) dp(38).toFloat() else 0f
+        val characterSize = minOf(width.toFloat(), (height.toFloat() - bubbleHeight).coerceAtLeast(1f))
+        val characterLeft = (width - characterSize) / 2f
+        var localX = touchDownX - characterLeft
+        val localY = touchDownY - bubbleHeight
+        if (direction < 0) localX = characterSize - localX
+        return CatTouchZone.fromPoint(
+            localX,
+            localY,
+            characterSize.toInt().coerceAtLeast(1),
+            characterSize.toInt().coerceAtLeast(1)
+        )
+    }
 
     fun showSpeech(message: String, durationMs: Long = 2_400L) {
         speechText = message.trim().take(56).takeIf { it.isNotBlank() }
@@ -558,6 +580,8 @@ class CatOverlayView(context: Context) : View(context) {
         gestureDetector.onTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                touchDownX = event.x
+                touchDownY = event.y
                 downRawX = event.rawX
                 downRawY = event.rawY
                 downWindowX = windowX

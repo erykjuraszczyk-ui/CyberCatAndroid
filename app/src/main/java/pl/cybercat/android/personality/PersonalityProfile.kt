@@ -1,6 +1,7 @@
 package pl.cybercat.android.personality
 
 import pl.cybercat.android.behavior.CatEmotion
+import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetState
 
@@ -34,7 +35,8 @@ data class MemoryEvent(
 data class PersonalitySnapshot(
     val profile: PersonalityProfile,
     val recentMemories: List<MemoryEvent>,
-    val actionCounts: Map<PetAction, Int>
+    val actionCounts: Map<PetAction, Int>,
+    val touchZoneCounts: Map<CatTouchZone, Int> = emptyMap()
 ) {
     val favoriteAction: PetAction?
         get() = PetAction.values()

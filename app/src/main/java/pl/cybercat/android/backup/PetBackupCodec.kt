@@ -2,6 +2,7 @@ package pl.cybercat.android.backup
 
 import org.json.JSONArray
 import org.json.JSONObject
+import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.personality.MemoryEvent
 import pl.cybercat.android.personality.PersonalityProfile
 import pl.cybercat.android.personality.PersonalitySnapshot
@@ -12,7 +13,9 @@ data class PetBackupSnapshot(val petState: PetState, val personality: Personalit
 
 object PetBackupCodec {
     private const val FORMAT = "cyber-cat-backup"
-    private const val VERSION = 1
+    private const val VERSION = 2
+    private const val LEGACY_VERSION = 1
+    private const val MAX_TOUCH_ZONE_COUNT = 1_000_000
     const val MAX_BACKUP_BYTES = 128 * 1024
 
     fun encode(snapshot: PetBackupSnapshot, createdAtEpochMs: Long = System.currentTimeMillis()): String {
@@ -29,6 +32,13 @@ object PetBackupCodec {
                     .put("occurredAtEpochMs", event.occurredAtEpochMs.coerceAtLeast(0L))
             )
         }
+        val touchCounts = JSONObject()
+        CatTouchZone.values().forEach { zone ->
+            touchCounts.put(
+                zone.name,
+                (snapshot.personality.touchZoneCounts[zone] ?: 0).coerceIn(0, MAX_TOUCH_ZONE_COUNT)
+            )
+        }
         val petJson = JSONObject()
             .put("energy", pet.energy).put("happiness", pet.happiness)
             .put("curiosity", pet.curiosity).put("satiety", pet.satiety)
@@ -39,6 +49,7 @@ object PetBackupCodec {
             .put("curiosity", profile.curiosity).put("calmness", profile.calmness)
             .put("independence", profile.independence).put("interactions", profile.interactions)
             .put("actionCounts", counts).put("recentMemories", memories)
+            .put("touchZoneCounts", touchCounts)
 
         return JSONObject().put("format", FORMAT).put("version", VERSION)
             .put("createdAtEpochMs", createdAtEpochMs.coerceAtLeast(0L))
@@ -49,7 +60,8 @@ object PetBackupCodec {
         require(raw.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES) { "Plik kopii jest zbyt duży." }
         val root = JSONObject(raw)
         require(root.getString("format") == FORMAT) { "To nie jest kopia Cyber Kota." }
-        require(root.getInt("version") == VERSION) { "Nieobsługiwana wersja kopii." }
+        val version = root.getInt("version")
+        require(version in LEGACY_VERSION..VERSION) { "Nieobsługiwana wersja kopii." }
 
         val pet = root.getJSONObject("pet")
         val petState = PetState(
@@ -89,7 +101,20 @@ object PetBackupCodec {
             require(timestamp >= 0L) { "Nieprawidłowy czas zdarzenia." }
             MemoryEvent(action, timestamp)
         }
-        return PetBackupSnapshot(petState.normalized(), PersonalitySnapshot(profile.normalized(), memories, counts))
+        val touchZonesJson = personality.optJSONObject("touchZoneCounts")
+        val touchZoneCounts = CatTouchZone.values().associateWith { zone ->
+            val count = if (touchZonesJson?.has(zone.name) == true) {
+                touchZonesJson.getInt(zone.name)
+            } else {
+                0
+            }
+            require(count in 0..MAX_TOUCH_ZONE_COUNT) { "Nieprawidłowa liczba dotknięć." }
+            count
+        }
+        return PetBackupSnapshot(
+            petState.normalized(),
+            PersonalitySnapshot(profile.normalized(), memories, counts, touchZoneCounts)
+        )
     }
 
     private fun boundedInt(json: JSONObject, key: String, min: Int, max: Int): Int {

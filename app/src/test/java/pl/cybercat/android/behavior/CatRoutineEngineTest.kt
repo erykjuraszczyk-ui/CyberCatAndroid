@@ -67,4 +67,35 @@ class CatRoutineEngineTest {
         engine.resetCooldown(105_000L)
         assertNull(engine.decide(106_000L, context()))
     }
+
+    @Test
+    fun learnedPlayPreferenceCanShapeAutonomousRoutine() {
+        val engine = CatRoutineEngine(Random(12))
+        val learned = context(playfulness = 35, energy = 85).copy(
+            preferredAction = pl.cybercat.android.pet.PetAction.PLAY,
+            habitConfidence = 80
+        )
+        assertEquals(CatRoutineBehavior.PLAY, engine.decide(100_000L, learned))
+    }
+
+    @Test
+    fun learnedPetPreferenceCanShapeGreetingRoutine() {
+        val engine = CatRoutineEngine(Random(13))
+        val learned = context(affection = 35).copy(
+            preferredAction = pl.cybercat.android.pet.PetAction.PET,
+            habitConfidence = 65
+        )
+        assertEquals(CatRoutineBehavior.GREET, engine.decide(100_000L, learned))
+    }
+
+    @Test
+    fun weakHabitConfidenceDoesNotOverrideOrdinaryRoutineSelection() {
+        val engine = CatRoutineEngine(Random(14))
+        val weak = context(playfulness = 35, curiosity = 50).copy(
+            preferredAction = pl.cybercat.android.pet.PetAction.PLAY,
+            habitConfidence = 10
+        )
+        assertEquals(CatRoutineBehavior.EXPLORE, engine.decide(100_000L, weak))
+    }
+
 }

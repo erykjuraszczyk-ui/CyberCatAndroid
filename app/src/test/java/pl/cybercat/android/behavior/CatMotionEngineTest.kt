@@ -92,4 +92,20 @@ class CatMotionEngineTest {
         assertTrue(frame.x > 10 || frame.y > 10)
     }
 
+
+    @Test fun laserDifficultyChangesTheActualChaseSpeed() {
+        val slow = CatMotionEngine(100, 100, 1f, Random(21))
+        val fast = CatMotionEngine(100, 100, 1f, Random(21))
+        slow.chaseTo(500, 100, 0, 500, 0, 200, speedDpPerSecond = 50f)
+        fast.chaseTo(500, 100, 0, 500, 0, 200, speedDpPerSecond = 150f)
+        var slowFrame = slow.step(0, 500, 1_033L, 33L, minY = 0, maxY = 200)
+        var fastFrame = fast.step(0, 500, 1_033L, 33L, minY = 0, maxY = 200)
+        repeat(9) { index ->
+            val now = 1_066L + index * 33L
+            slowFrame = slow.step(0, 500, now, 33L, minY = 0, maxY = 200)
+            fastFrame = fast.step(0, 500, now, 33L, minY = 0, maxY = 200)
+        }
+        assertTrue(fastFrame.x > slowFrame.x)
+    }
+
 }

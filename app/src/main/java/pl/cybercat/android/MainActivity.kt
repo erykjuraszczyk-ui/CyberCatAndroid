@@ -45,11 +45,13 @@ import pl.cybercat.android.backup.PetBackupSnapshot
 import pl.cybercat.android.behavior.CatAutonomySettingsStore
 import pl.cybercat.android.behavior.CatRoamingSettingsStore
 import pl.cybercat.android.behavior.CatEmotion
+import pl.cybercat.android.overlay.LaserGameSettingsStore
 import pl.cybercat.android.overlay.CyberCatOverlayService
 import pl.cybercat.android.overlay.CatSpritePackStore
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetStateStore
 import pl.cybercat.android.pet.PetStatusFormatter
+import pl.cybercat.android.personality.CatHabitEngine
 import pl.cybercat.android.personality.PersonalityMemoryStore
 import pl.cybercat.android.personality.PersonalityStatusFormatter
 
@@ -63,6 +65,7 @@ class MainActivity : Activity() {
     private lateinit var conversationScroll: ScrollView
     private lateinit var assistantInput: EditText
     private lateinit var spritePackStatusView: TextView
+    private lateinit var laserDifficultyView: TextView
 
     private val petStore by lazy { PetStateStore(applicationContext) }
     private val personalityStore by lazy { PersonalityMemoryStore(applicationContext) }
@@ -70,6 +73,8 @@ class MainActivity : Activity() {
     private val conversationMemoryStore by lazy { ConversationMemoryStore(applicationContext) }
     private val autonomySettingsStore by lazy { CatAutonomySettingsStore(applicationContext) }
     private val roamingSettingsStore by lazy { CatRoamingSettingsStore(applicationContext) }
+    private val laserSettingsStore by lazy { LaserGameSettingsStore(applicationContext) }
+    private val catHabitEngine by lazy { CatHabitEngine() }
     private val assistantExecutor = Executors.newSingleThreadExecutor()
 
     private lateinit var modelEndpointInput: EditText
@@ -260,7 +265,7 @@ class MainActivity : Activity() {
         }
         root.addView(roamingHint, matchWrap())
         val gestureHint = TextView(this).apply {
-            text = "GESTY: dotknij — pogłaskaj • dwa szybkie dotknięcia — zabawa • przytrzymaj — czuła reakcja • przeciągnij i puść szybkim ruchem — Kotek pobiegnie dalej w tym kierunku."
+            text = "DOTYK: głowa, policzki, grzbiet, łapki i ogon mają różne reakcje. Dwa szybkie dotknięcia — zabawa • przytrzymaj — czuła reakcja • przeciągnij i puść szybkim ruchem — Kotek pobiegnie w tym kierunku."
             textSize = 12f
             setTextColor(Color.rgb(160, 205, 225))
             setPadding(0, 0, 0, dp(8))
@@ -349,6 +354,18 @@ class MainActivity : Activity() {
         addButton(root, "Pobaw się z kotkiem") { performCareAction(PetAction.PLAY) }
         addButton(root, "Wskaźnik świetlny — Kotek będzie go gonił") {
             sendServiceAction(CyberCatOverlayService.ACTION_TOGGLE_LASER)
+        }
+        laserDifficultyView = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.rgb(160, 205, 225))
+            setPadding(0, 0, 0, dp(5))
+            text = "Poziom polowania: ${laserSettingsStore.current().polishLabel}"
+        }
+        root.addView(laserDifficultyView, matchWrap())
+        addButton(root, "Zmień poziom trudności polowania") {
+            val next = laserSettingsStore.cycle()
+            laserDifficultyView.text = "Poziom polowania: ${next.polishLabel}"
+            Toast.makeText(this, "Poziom polowania: ${next.polishLabel}", Toast.LENGTH_SHORT).show()
         }
         addButton(root, "Czas na odpoczynek") { performCareAction(PetAction.REST) }
         addButton(root, "Eksportuj zapis Tamagotchi") { exportPetBackup() }
@@ -859,7 +876,9 @@ class MainActivity : Activity() {
         if (!::personalityView.isInitialized || !::memoryView.isInitialized) return
         val snapshot = personalityStore.snapshot()
         personalityView.text = PersonalityStatusFormatter.profileText(snapshot)
-        memoryView.text = PersonalityStatusFormatter.memoryText(snapshot)
+        val habits = catHabitEngine.evaluate(snapshot, personalityStore.touchZoneCounts())
+        memoryView.text = PersonalityStatusFormatter.memoryText(snapshot) +
+            "\n\n" + habits.summary()
     }
 
     private fun startCat() {

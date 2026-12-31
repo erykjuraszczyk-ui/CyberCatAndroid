@@ -3,6 +3,7 @@ package pl.cybercat.android.personality
 import android.content.Context
 import android.content.SharedPreferences
 import pl.cybercat.android.behavior.CatRoutineBehavior
+import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.pet.PetAction
 
 /**
@@ -37,6 +38,12 @@ class PersonalityMemoryStore(context: Context) {
         PetAction.values().forEach { action ->
             editor.putInt(countKey(action), counts[action] ?: 0)
         }
+        CatTouchZone.values().forEach { zone ->
+            editor.putInt(
+                touchZoneCountKey(zone),
+                (snapshot.touchZoneCounts[zone] ?: 0).coerceIn(0, MAX_TOUCH_ZONE_COUNT)
+            )
+        }
         editor.apply()
     }
 
@@ -68,6 +75,18 @@ class PersonalityMemoryStore(context: Context) {
         true
     }
 
+    /** Stores only a coarse touch-zone identifier, never raw touch coordinates. */
+    fun recordTouchZone(zone: CatTouchZone) = synchronized(LOCK) {
+        val key = touchZoneCountKey(zone)
+        preferences.edit().putInt(key, (preferences.getInt(key, 0) + 1).coerceAtMost(MAX_TOUCH_ZONE_COUNT)).apply()
+    }
+
+    fun touchZoneCounts(): Map<CatTouchZone, Int> = synchronized(LOCK) {
+        CatTouchZone.values().associateWith { zone ->
+            preferences.getInt(touchZoneCountKey(zone), 0).coerceAtLeast(0)
+        }
+    }
+
     fun recordAction(
         action: PetAction,
         occurredAtEpochMs: Long = System.currentTimeMillis()
@@ -93,7 +112,7 @@ class PersonalityMemoryStore(context: Context) {
         }
         editor.apply()
 
-        PersonalitySnapshot(nextProfile, memories, counts)
+        PersonalitySnapshot(nextProfile, memories, counts, current.touchZoneCounts)
     }
 
     private fun readSnapshot(): PersonalitySnapshot {
@@ -110,7 +129,10 @@ class PersonalityMemoryStore(context: Context) {
         val counts = PetAction.values().associateWith { action ->
             preferences.getInt(countKey(action), 0).coerceAtLeast(0)
         }
-        return PersonalitySnapshot(profile, memories, counts)
+        val touchCounts = CatTouchZone.values().associateWith { zone ->
+            preferences.getInt(touchZoneCountKey(zone), 0).coerceAtLeast(0)
+        }
+        return PersonalitySnapshot(profile, memories, counts, touchCounts)
     }
 
     private fun encodeMemories(memories: List<MemoryEvent>): String =
@@ -132,6 +154,8 @@ class PersonalityMemoryStore(context: Context) {
 
     private fun countKey(action: PetAction): String = "count_${action.name.lowercase()}"
 
+    private fun touchZoneCountKey(zone: CatTouchZone): String = "touch_zone_${zone.name.lowercase()}"
+
     private companion object {
         const val PREFS_NAME = "cyber_cat_personality_v1"
         const val KEY_AFFECTION = "affection"
@@ -145,6 +169,7 @@ class PersonalityMemoryStore(context: Context) {
         const val KEY_ROUTINE_EVENTS = "routine_events"
         const val ROUTINE_INFLUENCE_INTERVAL_MS = 15 * 60 * 1000L
         const val MAX_MEMORIES = 20
+        const val MAX_TOUCH_ZONE_COUNT = 1_000_000
         val LOCK = Any()
     }
 }

@@ -33,10 +33,14 @@ import pl.cybercat.android.behavior.CatRoutineBehavior
 import pl.cybercat.android.behavior.CatRoutineContext
 import pl.cybercat.android.behavior.CatRoutineEngine
 import pl.cybercat.android.behavior.CatRoamingSettingsStore
+import pl.cybercat.android.behavior.CatTouchAction
+import pl.cybercat.android.behavior.CatTouchReactionEngine
+import pl.cybercat.android.behavior.CatTouchZone
 import pl.cybercat.android.behavior.EmotionEngine
 import pl.cybercat.android.behavior.EmotionSource
 import pl.cybercat.android.pet.PetAction
 import pl.cybercat.android.pet.PetStateStore
+import pl.cybercat.android.personality.CatHabitEngine
 import pl.cybercat.android.personality.PersonalityEngine
 import pl.cybercat.android.personality.PersonalityMemoryStore
 
@@ -45,10 +49,13 @@ class CyberCatOverlayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val emotionEngine = EmotionEngine()
     private val routineEngine = CatRoutineEngine()
+    private val habitEngine = CatHabitEngine()
+    private val touchReactionEngine = CatTouchReactionEngine()
     private lateinit var petStore: PetStateStore
     private lateinit var personalityStore: PersonalityMemoryStore
     private lateinit var autonomySettingsStore: CatAutonomySettingsStore
     private lateinit var roamingSettingsStore: CatRoamingSettingsStore
+    private lateinit var laserSettingsStore: LaserGameSettingsStore
 
     private var lastUserInteractionAtMs = 0L
     private var lastRoutineEvaluationAtMs = 0L
@@ -174,7 +181,7 @@ class CyberCatOverlayService : Service() {
                         val laserCenterY = laserParams.y + laserParams.height / 2
                         val dx = (catCenterX - laserCenterX).toFloat()
                         val dy = (catCenterY - laserCenterY).toFloat()
-                        if (sqrt(dx * dx + dy * dy) <= dp(90)) {
+                        if (sqrt(dx * dx + dy * dy) <= dp(laserSettingsStore.current().catchRadiusDp)) {
                             laserCaught = true
                             motion.holdPosition()
                             view.showSpeech("Mam cię!")
@@ -214,6 +221,7 @@ class CyberCatOverlayService : Service() {
         personalityStore = PersonalityMemoryStore(applicationContext)
         autonomySettingsStore = CatAutonomySettingsStore(applicationContext)
         roamingSettingsStore = CatRoamingSettingsStore(applicationContext)
+        laserSettingsStore = LaserGameSettingsStore(applicationContext)
         lastUserInteractionAtMs = SystemClock.elapsedRealtime()
         refreshMotionTuning()
         createNotificationChannel()
@@ -346,7 +354,7 @@ class CyberCatOverlayService : Service() {
         val view = CatOverlayView(this).apply {
             windowX = initialX
             windowY = initialY
-            onTap = { handlePetTap() }
+            onTouchZone = { zone -> handlePetTap(zone) }
             onDoubleTap = { handleDoubleTap() }
             onLongPress = { handleLongPress() }
             onSwipeGesture = { dx, dy -> handleSwipeGesture(dx, dy) }
@@ -414,7 +422,7 @@ class CyberCatOverlayService : Service() {
         val laserBounds = CatScreenBounds.calculate(
             screenWidth = screenWidth,
             screenHeight = screenHeight,
-            catSize = dp(30),
+            catSize = dp(36),
             insets = screenInsets,
             margin = dp(6)
         )
@@ -446,7 +454,8 @@ class CyberCatOverlayService : Service() {
         }
 
         val catParams = layoutParams ?: return
-        val dotSize = dp(30)
+        val difficulty = laserSettingsStore.current()
+        val dotSize = dp(difficulty.targetSizeDp)
         val startX = (catParams.x + dp(190)).coerceIn(laserMinX, laserMaxX)
         val startY = (catParams.y + dp(65)).coerceIn(laserMinY, laserMaxY)
         val dot = LaserPointerView(this).apply {
@@ -511,13 +520,15 @@ class CyberCatOverlayService : Service() {
         val catParams = layoutParams ?: return
         val targetCatX = pointerX + pointerSize / 2 - catParams.width / 2
         val targetCatY = pointerY + pointerSize / 2 - catParams.height / 2
+        val difficulty = laserSettingsStore.current()
         motionEngine?.chaseTo(
             targetCatX,
             targetCatY,
             safeMinX,
             safeMaxX,
             safeMinY,
-            safeMaxY
+            safeMaxY,
+            speedDpPerSecond = difficulty.chaseSpeedDpPerSecond
         )
         overlayView?.setMotion(
             CatMotionState.RUN,
@@ -563,7 +574,9 @@ class CyberCatOverlayService : Service() {
         if (!autonomySettingsStore.isEnabled() || isUserDragging) return
 
         val pet = petStore.getState()
-        val personality = personalityStore.snapshot().profile
+        val personalitySnapshot = personalityStore.snapshot()
+        val personality = personalitySnapshot.profile
+        val habits = habitEngine.evaluate(personalitySnapshot, personalityStore.touchZoneCounts())
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val behavior = routineEngine.decide(
             nowElapsedMs,
@@ -576,7 +589,9 @@ class CyberCatOverlayService : Service() {
                 affection = personality.affection,
                 playfulness = personality.playfulness,
                 calmness = personality.calmness,
-                independence = personality.independence
+                independence = personality.independence,
+                preferredAction = habits.preferredAction,
+                habitConfidence = habits.confidence
             )
         ) ?: return
 
@@ -661,18 +676,29 @@ class CyberCatOverlayService : Service() {
         lastDisplayedEmotion = mood
     }
 
-    private fun handlePetTap() {
+    private fun handlePetTap(zone: CatTouchZone) {
         noteUserInteraction()
-        // A tap is a petting event saved in the local personality journal.
         val state = petStore.perform(PetAction.PET)
         val snapshot = personalityStore.recordAction(PetAction.PET)
+        personalityStore.recordTouchZone(zone)
         refreshMotionTuning(state, snapshot.profile)
-        val emotion = personalityEngine.emotionFor(PetAction.PET, snapshot.profile, state)
-        emotionEngine.request(emotion, EmotionSource.PET_INTERACTION)
-        overlayView?.setEmotion(emotion)
-        overlayView?.showSpeech("Mrrr... tak jest dobrze!")
-        overlayView?.playAction(CatExpressiveAction.GREET, 950L)
-        lastDisplayedEmotion = emotion
+        val reaction = touchReactionEngine.react(
+            zone,
+            snapshot.profile.affection,
+            snapshot.profile.playfulness,
+            snapshot.profile.calmness
+        )
+        emotionEngine.request(reaction.emotion, EmotionSource.PET_INTERACTION)
+        overlayView?.setEmotion(reaction.emotion)
+        overlayView?.showSpeech(reaction.message)
+        val animation = when (reaction.action) {
+            CatTouchAction.GREET -> CatExpressiveAction.GREET
+            CatTouchAction.Nuzzle -> CatExpressiveAction.NUZZLE
+            CatTouchAction.STRETCH -> CatExpressiveAction.STRETCH
+            CatTouchAction.PLAYFUL -> CatExpressiveAction.PLAY
+        }
+        overlayView?.playAction(animation, 1_150L)
+        lastDisplayedEmotion = reaction.emotion
     }
 
     private fun handleDoubleTap() {

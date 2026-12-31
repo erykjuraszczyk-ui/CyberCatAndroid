@@ -6,7 +6,7 @@ import kotlin.math.sin
 import pl.cybercat.android.behavior.CatMotionState
 
 enum class CatExpressiveAction {
-    NONE, GREET, PLAY, STRETCH, REST, SIT, SLEEP, GROOM, POUNCE
+    NONE, GREET, PLAY, STRETCH, REST, SIT, SLEEP, GROOM, POUNCE, NUZZLE
 }
 
 data class CatAnimationFrame(
@@ -71,6 +71,7 @@ class CatAnimationEngine(
             CatExpressiveAction.SLEEP -> 3.5f * pulse
             CatExpressiveAction.GROOM -> 1.0f * pulse
             CatExpressiveAction.POUNCE -> -9f * abs(sin(progress * PI * 2.0)).toFloat()
+            CatExpressiveAction.NUZZLE -> -1.0f * pulse
             CatExpressiveAction.NONE -> 0f
         }
         val actionHeadTilt = when (action) {
@@ -82,6 +83,7 @@ class CatAnimationEngine(
             CatExpressiveAction.SLEEP -> 7f * pulse
             CatExpressiveAction.GROOM -> 12f + sin(progress * PI * 6.0).toFloat() * 3f
             CatExpressiveAction.POUNCE -> -4f * pulse
+            CatExpressiveAction.NUZZLE -> 10f * pulse
             CatExpressiveAction.NONE -> 0f
         }
         val actionPaw = when (action) {
@@ -90,6 +92,7 @@ class CatAnimationEngine(
             CatExpressiveAction.STRETCH -> 10f * pulse
             CatExpressiveAction.GROOM -> -19f + sin(progress * PI * 8.0).toFloat() * 5f
             CatExpressiveAction.POUNCE -> 12f * pulse
+            CatExpressiveAction.NUZZLE -> 2f * pulse
             else -> 0f
         }
         val actionTail = when (action) {
@@ -99,6 +102,7 @@ class CatAnimationEngine(
             CatExpressiveAction.REST, CatExpressiveAction.SLEEP -> -5f * pulse
             CatExpressiveAction.GROOM -> 4f * sin(progress * PI * 6.0).toFloat()
             CatExpressiveAction.POUNCE -> 15f * pulse
+            CatExpressiveAction.NUZZLE -> 6f * pulse
             else -> 0f
         }
         val bodyScaleY = when (action) {
